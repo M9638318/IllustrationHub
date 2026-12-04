@@ -7,6 +7,7 @@ import 'package:get_it/get_it.dart';
 import 'package:file_picker/file_picker.dart';
 
 import 'package:comic_reader/data/local/backup_service.dart';
+import 'package:comic_reader/data/local/tag_dictionary_store.dart';
 import '../bloc/settings_cubit.dart';
 import '../bloc/settings_state.dart';
 import 'section_widgets.dart';
@@ -28,7 +29,7 @@ class DataManagementSection extends StatelessWidget {
           ListTile(
             leading: const Icon(Icons.upload),
             title: const Text('备份数据'),
-            subtitle: const Text('导出收藏、历史、设置到文件'),
+            subtitle: const Text('导出收藏、阅读历史、自定义标签映射和设置；大型 SQLite 词典可重新下载'),
             onTap: () async {
               try {
                 final backupService = GetIt.instance<BackupService>();
@@ -67,6 +68,9 @@ class DataManagementSection extends StatelessWidget {
 
                 final backupService = GetIt.instance<BackupService>();
                 final success = await backupService.importData(json);
+                if (success) {
+                  await GetIt.instance<TagDictionaryStore>().reload();
+                }
 
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -82,11 +86,11 @@ class DataManagementSection extends StatelessWidget {
         ListTile(
           leading: const Icon(Icons.bookmark_remove_outlined),
           title: const Text('清除收藏'),
-          subtitle: const Text('删除所有收藏的漫画'),
+          subtitle: const Text('删除所有收藏的漫画和插画'),
           onTap: () => showSettingsConfirmDialog(
             context,
             title: '清除收藏',
-            content: '确定要删除所有收藏吗？此操作不可撤销。',
+            content: '确定要删除所有收藏的漫画和插画吗？此操作不可撤销。',
             onConfirm: cubit.clearFavorites,
           ),
         ),

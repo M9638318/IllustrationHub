@@ -36,6 +36,7 @@ class BackupService {
     'categories',
     'ai_metadata',
     'work_groups',
+    'illustration_tag_dictionary',
     'ai_config',
   ];
 

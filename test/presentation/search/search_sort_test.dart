@@ -8,6 +8,7 @@ MangaSummary _item(
   int? likes,
   int? downloads,
   String? updateTime,
+  String? publishedAt,
 }) {
   return MangaSummary(
     id: id,
@@ -18,6 +19,7 @@ MangaSummary _item(
     likeCount: likes,
     downloadCount: downloads,
     updateTime: updateTime,
+    publishedAt: publishedAt,
   );
 }
 
@@ -53,5 +55,18 @@ void main() {
       expect(sortMangaSummaries(items, SearchSortMode.newest).map((e) => e.id),
           ['high', 'low', 'unknown']);
     });
+
+    test('uses publishedAt when artwork has no updateTime', () {
+      final artworkItems = [
+        _item('older', publishedAt: '2025-01-01T00:00:00Z'),
+        _item('newer', publishedAt: '2026-01-01T00:00:00Z'),
+        _item('unknown'),
+      ];
+      expect(
+        sortMangaSummaries(artworkItems, SearchSortMode.newest).map((e) => e.id),
+        ['newer', 'older', 'unknown'],
+      );
+    });
   });
 }
+

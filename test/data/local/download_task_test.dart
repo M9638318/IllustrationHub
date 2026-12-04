@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:comic_reader/data/local/download_manager.dart';
+import 'package:comic_reader/domain/entities/entities.dart';
 
 void main() {
   group('DownloadTask', () {
@@ -80,6 +81,27 @@ void main() {
         chapterTitle: 'Chapter 1',
       );
       expect(task.key, DownloadManager.keyFor('s1', 'm1', 'c1'));
+    });
+
+    test('illustration task persists ordered image metadata for restart recovery', () {
+      final task = DownloadTask(
+        sourceId: 'pixiv',
+        mangaId: 'illust-42',
+        chapterId: 'artwork',
+        mangaTitle: 'Artwork',
+        chapterTitle: '插画原图（2 张）',
+        artworkCoverUrl: 'https://example.com/cover.jpg',
+        artworkImages: const [
+          ArtworkImage(id: 'p1', imageUrl: 'https://example.com/1.jpg', index: 0),
+          ArtworkImage(id: 'p2', imageUrl: 'https://example.com/2.jpg', index: 1),
+        ],
+      );
+      final restored = DownloadTask.fromJson(task.toJson());
+      expect(restored.isArtwork, isTrue);
+      expect(restored.artworkImages, hasLength(2));
+      expect(restored.artworkImages!.map((image) => image.id), ['p1', 'p2']);
+      expect(restored.artworkImages!.map((image) => image.index), [0, 1]);
+      expect(restored.artworkCoverUrl, 'https://example.com/cover.jpg');
     });
   });
 }

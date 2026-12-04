@@ -9,6 +9,7 @@ import 'package:comic_reader/domain/entities/entities.dart';
 import 'package:comic_reader/domain/repositories/manga_repository.dart';
 import 'package:comic_reader/presentation/search/bloc/search_cubit.dart';
 import 'package:comic_reader/presentation/search/bloc/search_state.dart';
+import 'package:comic_reader/presentation/search/bloc/search_filters.dart';
 
 class MockMangaRepository extends Mock implements MangaRepository {}
 
@@ -22,11 +23,13 @@ class _FakeSource extends MangaSource {
     required this.fakeId,
     this.fakeIsAdult = false,
     this.fakeFirstPage = 1,
+    this.fakeWorkTypes,
   });
 
   final String fakeId;
   final bool fakeIsAdult;
   final int fakeFirstPage;
+  final Set<WorkType>? fakeWorkTypes;
 
   @override
   String get id => fakeId;
@@ -44,6 +47,9 @@ class _FakeSource extends MangaSource {
   bool get isAdult => fakeIsAdult;
   @override
   int get firstPage => fakeFirstPage;
+  @override
+  Set<WorkType> get supportedWorkTypes =>
+      fakeWorkTypes ?? const {WorkType.manga};
 
   @override
   FetchConfig prepareSearchFetch(
@@ -81,13 +87,16 @@ class _FakeSource extends MangaSource {
 }
 
 MangaSummary _summary(String id, String sourceId, String title,
-        {String author = ''}) =>
+        {String author = '', WorkType workType = WorkType.manga,
+        List<String> tags = const []}) =>
     MangaSummary(
       id: id,
       sourceId: sourceId,
       title: title,
       coverUrl: 'https://$sourceId.test/$id.jpg',
       author: author,
+      workType: workType,
+      tags: tags,
     );
 
 void main() {
@@ -126,6 +135,50 @@ void main() {
 
       expect(cubit.state.results.map((m) => m.id), ['visible']);
       expect(cubit.state.hasMore, isTrue);
+    });
+  });
+
+  group('advanced search filters', () {
+    test('filters source results by tags and author after parsing', () async {
+      registry.register(_FakeSource(fakeId: 'a'));
+      when(() => repo.searchManga('a', 'q', 1, {})).thenAnswer(
+        (_) async => [
+          _summary('match', 'a', 'Match', author: 'Alice', tags: ['白髪', '猫耳']),
+          _summary('wrong-author', 'a', 'Wrong author', author: 'Bob', tags: ['white_hair', 'cat_ears']),
+          _summary('wrong-tag', 'a', 'Wrong tag', author: 'Alice', tags: ['black_hair']),
+        ],
+      );
+      final cubit = buildCubit()..init('a');
+      await cubit.search('q');
+      await cubit.setFilters(const SearchFilters(
+        requiredTagsText: 'white hair, cat ears',
+        authorQuery: 'alice',
+      ));
+
+      expect(cubit.state.results.map((work) => work.id), ['match']);
+    });
+
+    test('aggregate illustration filter only queries compatible sources', () async {
+      registry.register(_FakeSource(fakeId: 'manga-source'));
+      registry.register(_FakeSource(
+        fakeId: 'art-source',
+        fakeWorkTypes: const {WorkType.illustration},
+      ));
+      when(() => repo.searchManga('art-source', 'q', 1, {})).thenAnswer(
+        (_) async => [
+          _summary('art-1', 'art-source', 'Artwork', workType: WorkType.illustration),
+        ],
+      );
+
+      final cubit = buildCubit();
+      await cubit.setFilters(
+        const SearchFilters(workType: WorkTypeFilter.illustration),
+      );
+      await cubit.searchAll('q');
+
+      expect(cubit.state.slices.keys, ['art-source']);
+      verify(() => repo.searchManga('art-source', 'q', 1, {})).called(1);
+      verifyNever(() => repo.searchManga('manga-source', 'q', 1, {}));
     });
   });
 
@@ -250,6 +303,25 @@ void main() {
           .thenAnswer((_) async => [_summary('a1', 'a', 'Alpha')]);
       when(() => repo.searchManga('b', 'q', 1, {}))
           .thenAnswer((_) async => [_summary('b1', 'b', 'Beta')]);
+
+      final cubit = buildCubit();
+      await cubit.searchAll('q');
+
+      expect(cubit.dedupedAggregatedResults, hasLength(2));
+    });
+
+    test('same title manga and illustration remain separate', () async {
+      registry.register(_FakeSource(fakeId: 'manga'));
+      registry.register(_FakeSource(fakeId: 'art'));
+      when(() => repo.searchManga('manga', 'q', 1, {})).thenAnswer(
+        (_) async => [_summary('m1', 'manga', 'Same title', author: 'artist')],
+      );
+      when(() => repo.searchManga('art', 'q', 1, {})).thenAnswer(
+        (_) async => [
+          _summary('i1', 'art', 'Same title',
+              author: 'artist', workType: WorkType.illustration),
+        ],
+      );
 
       final cubit = buildCubit();
       await cubit.searchAll('q');

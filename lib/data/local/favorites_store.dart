@@ -41,15 +41,7 @@ class FavoritesStore {
         categoryIds[_mangaKey(sourceId, id)] =
             rawCats.map((e) => e as String).toList();
       }
-      return MangaSummary(
-        id: id,
-        sourceId: sourceId,
-        title: json['title'] as String,
-        coverUrl: json['coverUrl'] as String,
-        author: json['author'] as String? ?? '',
-        latestChapter: json['latestChapter'] as String?,
-        updateTime: json['updateTime'] as String?,
-      );
+      return MangaSummary.fromJson(Map<String, dynamic>.from(json));
     }).toList();
     _cache = items;
     _categoryIds = categoryIds;
@@ -123,16 +115,7 @@ class FavoritesStore {
     final index = favorites.indexWhere((m) => m.id == mangaId && m.sourceId == sourceId);
     if (index == -1) return;
     final old = _cache![index];
-    final updated = MangaSummary(
-      id: old.id,
-      sourceId: old.sourceId,
-      title: old.title,
-      coverUrl: old.coverUrl,
-      author: old.author,
-      latestChapter: latestChapter,
-      updateTime: old.updateTime,
-      headers: old.headers,
-    );
+    final updated = old.copyWith(latestChapter: latestChapter);
     _cache![index] = updated;
     await _save();
   }
@@ -142,13 +125,7 @@ class FavoritesStore {
     final items = (_cache ?? []).map((m) {
       final cats = categoryIds[_mangaKey(m.sourceId, m.id)];
       return <String, dynamic>{
-        'id': m.id,
-        'sourceId': m.sourceId,
-        'title': m.title,
-        'coverUrl': m.coverUrl,
-        'author': m.author,
-        'latestChapter': m.latestChapter,
-        'updateTime': m.updateTime,
+        ...m.toJson(),
         if (cats != null && cats.isNotEmpty) 'categoryIds': cats,
       };
     }).toList();

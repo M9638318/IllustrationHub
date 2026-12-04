@@ -705,4 +705,117 @@ void main() {
       await Future.delayed(Duration.zero);
     },
   );
+  test('artwork gallery task uses the illustration cache path and is persisted', () async {
+    final completer = Completer<ChapterDownloadResult>();
+    when(
+      () => cacheService.downloadArtworkImages(
+        sourceId: any(named: 'sourceId'),
+        mangaId: any(named: 'mangaId'),
+        images: any(named: 'images'),
+        startIndex: any(named: 'startIndex'),
+        onProgress: any(named: 'onProgress'),
+        cancelToken: any(named: 'cancelToken'),
+      ),
+    ).thenAnswer((_) => completer.future);
+
+    final added = await manager.addArtworkTask(
+      sourceId: 'pixiv',
+      mangaId: 'illust-1',
+      mangaTitle: 'Artwork',
+      images: const [
+        ArtworkImage(id: 'p1', imageUrl: 'https://example.invalid/1.jpg'),
+        ArtworkImage(id: 'p2', imageUrl: 'https://example.invalid/2.jpg'),
+      ],
+    );
+    expect(added, isTrue);
+    expect(manager.tasks.single.isArtwork, isTrue);
+    expect(manager.tasks.single.chapterId, 'artwork');
+
+    await Future<void>.delayed(Duration.zero);
+    verify(
+      () => cacheService.downloadArtworkImages(
+        sourceId: 'pixiv',
+        mangaId: 'illust-1',
+        images: any(named: 'images'),
+        startIndex: 0,
+        onProgress: any(named: 'onProgress'),
+        cancelToken: any(named: 'cancelToken'),
+      ),
+    ).called(1);
+    verifyNever(() => repository.getChapter(any(), any(), any(), any()));
+
+    completer.complete(const ChapterDownloadResult(
+      cancelled: false, completedImages: 2, failedImageIndexes: [],
+    ));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(manager.tasks.single.status, DownloadTaskStatus.completed);
+  });
+
+  test('completed artwork task is restored as an offline gallery after restart', () async {
+    final completedTask = DownloadTask(
+      sourceId: 'danbooru',
+      mangaId: 'pool-7',
+      chapterId: 'artwork',
+      mangaTitle: '本地插画组',
+      chapterTitle: '插画原图（2 张）',
+      status: DownloadTaskStatus.completed,
+      progress: 100,
+      totalImages: 2,
+      completedImages: 2,
+      artworkImages: const [
+        ArtworkImage(id: '1', imageUrl: 'https://example.invalid/1.jpg'),
+        ArtworkImage(id: '2', imageUrl: 'https://example.invalid/2.jpg'),
+      ],
+    );
+    when(() => storage.read('download_tasks')).thenAnswer(
+      (_) async => {'tasks': [completedTask.toJson()]},
+    );
+
+    await manager.init();
+
+    expect(manager.tasks, hasLength(1));
+    expect(manager.tasks.single.status, DownloadTaskStatus.completed);
+    expect(manager.tasks.single.artworkImages, hasLength(2));
+  });
+
+  test('completed artwork metadata remains in persisted download data', () async {
+    final completer = Completer<ChapterDownloadResult>();
+    when(
+      () => cacheService.downloadArtworkImages(
+        sourceId: any(named: 'sourceId'),
+        mangaId: any(named: 'mangaId'),
+        images: any(named: 'images'),
+        startIndex: any(named: 'startIndex'),
+        onProgress: any(named: 'onProgress'),
+        cancelToken: any(named: 'cancelToken'),
+      ),
+    ).thenAnswer((_) => completer.future);
+
+    await manager.addArtworkTask(
+      sourceId: 'pixiv',
+      mangaId: 'illust-persist',
+      mangaTitle: '持久化测试',
+      coverUrl: 'https://example.invalid/cover.jpg',
+      images: const [
+        ArtworkImage(id: 'page-1', imageUrl: 'https://example.invalid/1.jpg'),
+      ],
+    );
+    await Future<void>.delayed(Duration.zero);
+    completer.complete(const ChapterDownloadResult(
+      cancelled: false,
+      completedImages: 1,
+      failedImageIndexes: [],
+    ));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+
+    final captured = verify(
+      () => storage.write('download_tasks', captureAny()),
+    ).captured;
+    final latest = captured.last as Map<String, dynamic>;
+    final tasks = latest['tasks'] as List;
+    expect(tasks, hasLength(1));
+    expect(tasks.single['status'], DownloadTaskStatus.completed.index);
+    expect(tasks.single['artworkImages'], hasLength(1));
+  });
+
 }

@@ -66,6 +66,10 @@ class HomeCubit extends Cubit<HomeState> {
     emit(state.copyWith(selectedCategoryId: categoryId));
   }
 
+  void selectWorkFilter(HomeWorkFilter filter) {
+    emit(state.copyWith(workFilter: filter));
+  }
+
   Future<void> addCategory(String name) async {
     await _categoryStore.add(name);
     final categories = await _categoryStore.getAll();

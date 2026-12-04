@@ -9,6 +9,8 @@ import 'package:comic_reader/presentation/detail/detail_screen.dart';
 import 'package:comic_reader/presentation/reader/reader_screen.dart';
 import 'package:comic_reader/presentation/settings/settings_screen.dart';
 import 'package:comic_reader/presentation/webview/webview_screen.dart';
+import 'package:comic_reader/presentation/artwork/artwork_viewer_screen.dart';
+import 'package:comic_reader/domain/entities/entities.dart';
 import 'package:comic_reader/presentation/poc/translation_poc_screen.dart';
 import 'package:comic_reader/presentation/shell/app_shell.dart';
 import 'routes.dart';
@@ -108,6 +110,20 @@ class AppRouter {
           return WebViewScreen(
             sourceId: sourceId,
             initialUrl: extra?['url'] as String?,
+          );
+        },
+      ),
+      GoRoute(
+        path: AppRoutes.artworkViewer,
+        builder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>? ?? const {};
+          return ArtworkViewerScreen(
+            title: extra['title'] as String? ?? '插画浏览',
+            images: extra['images'] as List<ArtworkImage>? ?? const [],
+            sourceId: state.pathParameters['sourceId'] ?? '',
+            mangaId: state.pathParameters['mangaId'] ?? '',
+            coverUrl: extra['coverUrl'] as String? ?? '',
+            initialIndex: (extra['initialIndex'] as num?)?.toInt() ?? 0,
           );
         },
       ),

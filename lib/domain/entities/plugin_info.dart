@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'work.dart';
 
 class FilterChoice extends Equatable {
   final String label;
@@ -37,6 +38,7 @@ class PluginInfo extends Equatable {
   final bool disabled;
   final bool needsProxy;
   final bool isAdult;
+  final Set<WorkType> supportedWorkTypes;
 
   const PluginInfo({
     required this.id,
@@ -48,8 +50,9 @@ class PluginInfo extends Equatable {
     this.disabled = false,
     this.needsProxy = false,
     this.isAdult = false,
+    this.supportedWorkTypes = const {WorkType.manga},
   });
 
   @override
-  List<Object?> get props => [id, name, shortName, description, score, href, disabled, needsProxy, isAdult];
+  List<Object?> get props => [id, name, shortName, description, score, href, disabled, needsProxy, isAdult, supportedWorkTypes];
 }

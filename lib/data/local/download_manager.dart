@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:collection/collection.dart';
 import 'package:dio/dio.dart';
 import 'package:comic_reader/domain/repositories/manga_repository.dart';
+import 'package:comic_reader/domain/entities/work.dart';
 import 'package:comic_reader/data/local/chapter_cache_service.dart';
 import 'local_storage.dart';
 
@@ -21,6 +22,7 @@ class DownloadTask {
   final String chapterId;
   final String mangaTitle;
   final String chapterTitle;
+  final String artworkCoverUrl;
   DownloadTaskStatus status;
   int progress; // 0-100
   String? error;
@@ -30,6 +32,11 @@ class DownloadTask {
   int retryCount;
   DateTime? pausedAt;
   int priority;
+  /// Non-null for an illustration gallery download. Null preserves the
+  /// legacy chapter-download task format.
+  List<ArtworkImage>? artworkImages;
+
+  bool get isArtwork => artworkImages != null;
 
   DownloadTask({
     required this.sourceId,
@@ -37,6 +44,7 @@ class DownloadTask {
     required this.chapterId,
     required this.mangaTitle,
     required this.chapterTitle,
+    this.artworkCoverUrl = '',
     this.status = DownloadTaskStatus.pending,
     this.progress = 0,
     this.error,
@@ -46,6 +54,7 @@ class DownloadTask {
     this.retryCount = 0,
     this.pausedAt,
     this.priority = 0,
+    this.artworkImages,
   }) : failedImageIndexes = failedImageIndexes ?? [];
 
   String get key => DownloadManager.keyFor(sourceId, mangaId, chapterId);
@@ -56,6 +65,7 @@ class DownloadTask {
     'chapterId': chapterId,
     'mangaTitle': mangaTitle,
     'chapterTitle': chapterTitle,
+    'artworkCoverUrl': artworkCoverUrl,
     'status': status.index,
     'progress': progress,
     'error': error,
@@ -65,6 +75,8 @@ class DownloadTask {
     'retryCount': retryCount,
     'pausedAt': pausedAt?.toIso8601String(),
     'priority': priority,
+    if (artworkImages != null)
+      'artworkImages': artworkImages!.map((image) => image.toJson()).toList(),
   };
 
   factory DownloadTask.fromJson(Map<String, dynamic> json) => DownloadTask(
@@ -73,6 +85,7 @@ class DownloadTask {
     chapterId: json['chapterId'] as String,
     mangaTitle: json['mangaTitle'] as String? ?? '',
     chapterTitle: json['chapterTitle'] as String? ?? '',
+    artworkCoverUrl: json['artworkCoverUrl'] as String? ?? '',
     status: DownloadTaskStatus.values[json['status'] as int? ?? 0],
     progress: json['progress'] as int? ?? 0,
     error: json['error'] as String?,
@@ -86,6 +99,10 @@ class DownloadTask {
         ? DateTime.parse(json['pausedAt'] as String)
         : null,
     priority: json['priority'] as int? ?? 0,
+    artworkImages: (json['artworkImages'] as List?)
+        ?.whereType<Map>()
+        .map((item) => ArtworkImage.fromJson(Map<String, dynamic>.from(item)))
+        .toList(),
   );
 }
 
@@ -139,7 +156,11 @@ class DownloadManager extends ChangeNotifier {
         }
         // status == paused 的任务保持原样，不自动恢复（需用户手动
         // resumeTask/resumeAll）。
-        if (task.status != DownloadTaskStatus.completed) {
+        // Keep completed artwork tasks as a small local-gallery index. They
+        // retain the ordered image metadata needed to reopen downloaded art
+        // without requesting the source detail page again. Manga chapter
+        // tasks keep the legacy behavior and are removed from the active queue.
+        if (task.status != DownloadTaskStatus.completed || task.isArtwork) {
           _tasks.add(task);
         }
       }
@@ -174,6 +195,40 @@ class DownloadManager extends ChangeNotifier {
       chapterId: chapterId,
       mangaTitle: mangaTitle,
       chapterTitle: chapterTitle,
+      priority: priority,
+    ));
+    await _persist();
+    notifyListeners();
+    _processQueue();
+    return true;
+  }
+
+  /// Queue all original images belonging to one illustration work. The
+  /// synthetic `artwork` chapter ID keeps gallery downloads distinct from
+  /// ordinary manga chapters and stores the image list for restart recovery.
+  Future<bool> addArtworkTask({
+    required String sourceId,
+    required String mangaId,
+    required String mangaTitle,
+    required List<ArtworkImage> images,
+    String coverUrl = '',
+    int priority = 0,
+  }) async {
+    if (images.isEmpty) return false;
+    const chapterId = 'artwork';
+    final key = DownloadManager.keyFor(sourceId, mangaId, chapterId);
+    if (_tasks.any((task) => task.key == key && task.status != DownloadTaskStatus.failed)) {
+      return false;
+    }
+    _tasks.removeWhere((task) => task.key == key && task.status == DownloadTaskStatus.failed);
+    _tasks.add(DownloadTask(
+      sourceId: sourceId,
+      mangaId: mangaId,
+      chapterId: chapterId,
+      mangaTitle: mangaTitle,
+      chapterTitle: '插画原图（${images.length} 张）',
+      artworkCoverUrl: coverUrl,
+      artworkImages: List<ArtworkImage>.of(images),
       priority: priority,
     ));
     await _persist();
@@ -273,29 +328,44 @@ class DownloadManager extends ChangeNotifier {
     final cancelToken = CancelToken();
     _activeCancelTokens[task.key] = cancelToken;
     try {
-      // First get chapter images from API
-      final result = await _repository.getChapter(
-        task.sourceId,
-        task.mangaId,
-        task.chapterId,
-        1,
-      );
-      final images = result.chapter.images;
-      task.totalImages = images.length;
-
-      // Download and cache images using ChapterCacheService
-      final downloadResult = await _cacheService.downloadChapter(
-        sourceId: task.sourceId,
-        mangaId: task.mangaId,
-        chapterId: task.chapterId,
-        images: images,
-        onProgress: (completed, total) {
-          task.completedImages = completed;
-          task.progress = total > 0 ? (completed * 100 ~/ total) : 0;
-          notifyListeners();
-        },
-        cancelToken: cancelToken,
-      );
+      late final ChapterDownloadResult downloadResult;
+      if (task.artworkImages != null) {
+        final images = task.artworkImages!;
+        task.totalImages = images.length;
+        downloadResult = await _cacheService.downloadArtworkImages(
+          sourceId: task.sourceId,
+          mangaId: task.mangaId,
+          images: images,
+          onProgress: (completed, total) {
+            task.completedImages = completed;
+            task.progress = total > 0 ? (completed * 100 ~/ total) : 0;
+            notifyListeners();
+          },
+          cancelToken: cancelToken,
+        );
+      } else {
+        // Existing manga chapter-download path remains unchanged.
+        final result = await _repository.getChapter(
+          task.sourceId,
+          task.mangaId,
+          task.chapterId,
+          1,
+        );
+        final images = result.chapter.images;
+        task.totalImages = images.length;
+        downloadResult = await _cacheService.downloadChapter(
+          sourceId: task.sourceId,
+          mangaId: task.mangaId,
+          chapterId: task.chapterId,
+          images: images,
+          onProgress: (completed, total) {
+            task.completedImages = completed;
+            task.progress = total > 0 ? (completed * 100 ~/ total) : 0;
+            notifyListeners();
+          },
+          cancelToken: cancelToken,
+        );
+      }
 
       task.completedImages = downloadResult.completedImages;
       task.failedImageIndexes = downloadResult.failedImageIndexes;
@@ -324,8 +394,10 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<void> _persist() async {
-    final tasks =
-        _tasks.where((t) => t.status != DownloadTaskStatus.completed).toList();
+    final tasks = _tasks
+        .where((task) =>
+            task.status != DownloadTaskStatus.completed || task.isArtwork)
+        .toList();
     await _storage.write(_key, {
       'tasks': tasks.map((t) => t.toJson()).toList(),
     });

@@ -10,6 +10,8 @@ import 'package:comic_reader/data/local/chapter_cache_service.dart';
 import 'package:comic_reader/data/local/download_manager.dart';
 import 'package:comic_reader/data/local/ai_metadata_store.dart';
 import 'package:comic_reader/data/local/work_group_store.dart';
+import 'package:comic_reader/data/local/tag_dictionary_store.dart';
+import 'package:comic_reader/core/utils/tag_normalizer.dart';
 import 'package:comic_reader/core/ai/ai_service.dart';
 import 'package:comic_reader/data/sources/source_registry.dart';
 import 'package:comic_reader/presentation/common/manga_cover_image.dart';
@@ -35,6 +37,7 @@ class DetailScreen extends StatelessWidget {
             repository: GetIt.instance<MangaRepository>(),
             favoritesStore: GetIt.instance<FavoritesStore>(),
             historyStore: GetIt.instance<ReadingHistoryStore>(),
+            tagDictionaryStore: GetIt.instance<TagDictionaryStore>(),
             sourceId: sourceId,
             mangaId: mangaId,
           )..loadDetail(),
@@ -195,7 +198,8 @@ class _DetailView extends StatelessWidget {
                   Text(manga.author, style: Theme.of(context).textTheme.bodySmall),
                   const SizedBox(width: 16),
                 ],
-                _StatusBadge(status: manga.status),
+                if (manga.workType == WorkType.manga)
+                  _StatusBadge(status: manga.status),
               ],
             ),
             const SizedBox(height: 8),
@@ -205,7 +209,7 @@ class _DetailView extends StatelessWidget {
                 runSpacing: 4,
                 children: manga.tags
                     .map((tag) => Chip(
-                          label: Text(tag, style: const TextStyle(fontSize: 11)),
+                          label: Text(TagNormalizer.normalize(tag), style: const TextStyle(fontSize: 11)),
                           visualDensity: VisualDensity.compact,
                           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ))
@@ -225,6 +229,7 @@ class _DetailView extends StatelessWidget {
             _AlternativeSourcesList(
               sourceId: manga.sourceId,
               mangaId: manga.id,
+              currentWork: manga.toSummary(),
             ),
             _ReadButton(manga: manga),
           ],
@@ -239,8 +244,10 @@ class _DetailView extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         child: Row(
           children: [
-            Text('章节列表 (${state.chapters.length})',
-                style: Theme.of(context).textTheme.titleSmall),
+            Text(
+              '${state.manga?.workType == WorkType.illustration ? '作品图片' : '章节列表'} (${state.chapters.length})',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
             const Spacer(),
             // Download all button
             BlocBuilder<DownloadCubit, DownloadState>(
@@ -276,8 +283,12 @@ class _DetailView extends StatelessWidget {
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('下载全部章节'),
-        content: Text('确定下载全部 ${chapters.length} 个章节？'),
+        title: Text(chapters.any((chapter) => chapter.id == 'artwork')
+            ? '下载作品图片'
+            : '下载全部章节'),
+        content: Text(chapters.any((chapter) => chapter.id == 'artwork')
+            ? '确定下载作品原图？'
+            : '确定下载全部 ${chapters.length} 个章节？'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
@@ -357,15 +368,31 @@ class _DetailView extends StatelessWidget {
                   total: downloadState.activeChapterId == chapter.id
                       ? downloadState.activeTotal
                       : null,
-                  onTap: () => context.push(
-                    AppRoutes.readerPath(cubit.sourceId, cubit.mangaId, chapter.id),
-                    extra: <String, dynamic>{
-                      'chapterList': cubit.state.chapters,
-                      'initialPage': 0,
-                      'mangaTitle': cubit.state.manga?.title ?? '',
-                      'coverUrl': cubit.state.manga?.coverUrl ?? '',
-                    },
-                  ),
+                  onTap: () {
+                    final work = cubit.state.manga;
+                    if (work?.workType == WorkType.illustration &&
+                        work!.artworkImages.isNotEmpty) {
+                      context.push(
+                        AppRoutes.artworkViewerPath(cubit.sourceId, cubit.mangaId),
+                        extra: <String, dynamic>{
+                          'title': work.title,
+                          'images': work.artworkImages,
+                          'coverUrl': work.coverUrl,
+                          'initialIndex': 0,
+                        },
+                      );
+                    } else {
+                      context.push(
+                        AppRoutes.readerPath(cubit.sourceId, cubit.mangaId, chapter.id),
+                        extra: <String, dynamic>{
+                          'chapterList': cubit.state.chapters,
+                          'initialPage': 0,
+                          'mangaTitle': work?.title ?? '',
+                          'coverUrl': work?.coverUrl ?? '',
+                        },
+                      );
+                    }
+                  },
                   onLongPress: () => _showChapterActions(context, chapter, status),
                 );
               },
@@ -631,6 +658,19 @@ class _ReadButtonState extends State<_ReadButton> {
       width: double.infinity,
       child: FilledButton.icon(
         onPressed: () {
+          if (widget.manga.workType == WorkType.illustration &&
+              widget.manga.artworkImages.isNotEmpty) {
+            context.push(
+              AppRoutes.artworkViewerPath(cubit.sourceId, cubit.mangaId),
+              extra: <String, dynamic>{
+                'title': widget.manga.title,
+                'images': widget.manga.artworkImages,
+                'coverUrl': widget.manga.coverUrl,
+                'initialIndex': (_progress?['page'] as num?)?.toInt() ?? 0,
+              },
+            );
+            return;
+          }
           String chapterId;
           int initialPage;
           if (hasProgress) {
@@ -657,7 +697,9 @@ class _ReadButtonState extends State<_ReadButton> {
           );
         },
         icon: Icon(hasProgress ? Icons.play_circle_outline : Icons.play_arrow),
-        label: Text(hasProgress ? '继续阅读' : '开始阅读'),
+        label: Text(widget.manga.workType == WorkType.illustration
+            ? (hasProgress ? '继续浏览' : '浏览作品')
+            : (hasProgress ? '继续阅读' : '开始阅读')),
       ),
     );
   }
@@ -847,11 +889,13 @@ class _AlternativeSourcesList extends StatefulWidget {
   final String sourceId;
   final String mangaId;
   final bool inErrorState;
+  final MangaSummary? currentWork;
 
   const _AlternativeSourcesList({
     required this.sourceId,
     required this.mangaId,
     this.inErrorState = false,
+    this.currentWork,
   });
 
   @override
@@ -880,19 +924,132 @@ class _AlternativeSourcesListState extends State<_AlternativeSourcesList> {
     });
   }
 
+  Future<void> _manageAssociations(BuildContext context) async {
+    final current = widget.currentWork;
+    if (current == null) return;
+    final favorites = await GetIt.instance<FavoritesStore>().getAll();
+    if (!context.mounted) return;
+    final candidates = favorites.where((work) =>
+      work.workType == current.workType &&
+      !(work.sourceId == current.sourceId && work.id == current.id) &&
+      work.sourceId != current.sourceId,
+    ).toList()
+      ..sort((a, b) => a.title.compareTo(b.title));
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          final group = _group;
+          final linked = group?.members ?? const <WorkGroupMember>[];
+          return SizedBox(
+            height: MediaQuery.of(sheetContext).size.height * 0.72,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.hub_outlined),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '手动管理跨站关联',
+                          style: Theme.of(sheetContext).textTheme.titleMedium,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(sheetContext),
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Text(
+                    '当前作品：${current.title}\n只列出其他来源中已经收藏、且内容类型相同的作品。手动关联会优先保留，不会因为标题不同而被自动拆开。',
+                    style: Theme.of(sheetContext).textTheme.bodySmall,
+                  ),
+                ),
+                const Divider(),
+                Expanded(
+                  child: candidates.isEmpty
+                      ? const Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Text('暂时没有可关联的其他来源收藏。\n请先在其他来源收藏同一作品。', textAlign: TextAlign.center),
+                          ),
+                        )
+                      : ListView.builder(
+                          itemCount: candidates.length,
+                          itemBuilder: (context, index) {
+                            final candidate = candidates[index];
+                            final isLinked = linked.any((m) =>
+                              m.sourceId == candidate.sourceId &&
+                              m.mangaId == candidate.id,
+                            );
+                            final registry = GetIt.instance<SourceRegistry>();
+                            final sourceName = registry.get(candidate.sourceId)?.name ?? candidate.sourceId;
+                            return ListTile(
+                              leading: CircleAvatar(
+                                backgroundImage: candidate.coverUrl.isNotEmpty
+                                    ? NetworkImage(candidate.coverUrl)
+                                    : null,
+                                child: candidate.coverUrl.isEmpty
+                                    ? const Icon(Icons.image_outlined)
+                                    : null,
+                              ),
+                              title: Text(candidate.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+                              subtitle: Text('$sourceName${candidate.author.isNotEmpty ? ' · ${candidate.author}' : ''}'),
+                              trailing: isLinked
+                                  ? IconButton(
+                                      tooltip: '解除关联',
+                                      onPressed: () async {
+                                        await _store.unlinkMember(candidate.sourceId, candidate.id);
+                                        _group = await _store.findByMember(widget.sourceId, widget.mangaId);
+                                        if (mounted) setState(() {});
+                                        setSheetState(() {});
+                                      },
+                                      icon: const Icon(Icons.link_off, color: Colors.orange),
+                                    )
+                                  : IconButton.filledTonal(
+                                      tooltip: '关联此作品',
+                                      onPressed: () async {
+                                        await _store.linkWorks(current, candidate);
+                                        _group = await _store.findByMember(widget.sourceId, widget.mangaId);
+                                        if (mounted) setState(() {});
+                                        setSheetState(() {});
+                                      },
+                                      icon: const Icon(Icons.link),
+                                    ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) return const SizedBox.shrink();
     final group = _group;
-    if (group == null) return const SizedBox.shrink();
-
-    final others = group.members
-        .where((m) =>
-            m.sourceId != widget.sourceId || m.mangaId != widget.mangaId)
-        .toList();
-    if (others.isEmpty) return const SizedBox.shrink();
+    final others = group?.members
+            .where((m) =>
+                m.sourceId != widget.sourceId || m.mangaId != widget.mangaId)
+            .toList() ??
+        <WorkGroupMember>[];
+    if (others.isEmpty && widget.currentWork == null) return const SizedBox.shrink();
 
     if (widget.inErrorState) {
+      if (others.isEmpty) return const SizedBox.shrink();
       return Padding(
         padding: const EdgeInsets.only(top: 16),
         child: Column(
@@ -906,9 +1063,7 @@ class _AlternativeSourcesListState extends State<_AlternativeSourcesList> {
               spacing: 8,
               runSpacing: 4,
               alignment: WrapAlignment.center,
-              children: others
-                  .map((m) => _SourceChip(member: m))
-                  .toList(),
+              children: others.map((m) => _SourceChip(member: m)).toList(),
             ),
           ],
         ),
@@ -930,14 +1085,23 @@ class _AlternativeSourcesListState extends State<_AlternativeSourcesList> {
                 fontWeight: FontWeight.w600,
               ),
             ),
+            const Spacer(),
+            TextButton.icon(
+              onPressed: () => _manageAssociations(context),
+              icon: const Icon(Icons.edit_link, size: 16),
+              label: const Text('管理关联'),
+            ),
           ],
         ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: others.map((m) => _SourceChip(member: m)).toList(),
-        ),
+        if (others.isEmpty)
+          Text('尚无关联作品，可以手动添加其他来源的收藏。',
+              style: theme.textTheme.bodySmall?.copyWith(color: Colors.grey))
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: others.map((m) => _SourceChip(member: m)).toList(),
+          ),
         const SizedBox(height: 16),
       ],
     );

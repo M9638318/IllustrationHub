@@ -3,6 +3,7 @@ import 'package:comic_reader/data/local/chapter_cache_service.dart';
 import 'package:comic_reader/data/remote/http_client.dart';
 import 'package:comic_reader/data/repositories/hanabi_chapter_decryptor.dart';
 import 'package:comic_reader/data/sources/hitomi.dart';
+import 'package:comic_reader/data/sources/artwork_album_source.dart';
 import 'package:comic_reader/data/sources/source_registry.dart';
 import 'package:comic_reader/domain/entities/entities.dart';
 import 'package:comic_reader/domain/repositories/manga_repository.dart';
@@ -43,6 +44,7 @@ class MangaRepositoryImpl implements MangaRepository {
   Future<List<MangaSummary>> getDiscovery(String sourceId, int page, Map<String, String> filters) async {
     final source = _sourceRegistry.get(sourceId);
     if (source == null) throw Exception('Source not found: $sourceId');
+    await source.ensureReady();
 
     var config = source.prepareDiscoveryFetch(page, filters);
     config = _pipeline.mergeHeaders(config, source);
@@ -65,6 +67,7 @@ class MangaRepositoryImpl implements MangaRepository {
   Future<List<MangaSummary>> searchManga(String sourceId, String keyword, int page, Map<String, String> filters) async {
     final source = _sourceRegistry.get(sourceId);
     if (source == null) throw Exception('Source not found: $sourceId');
+    await source.ensureReady();
 
     var config = source.prepareSearchFetch(keyword, page, filters);
     config = _pipeline.mergeHeaders(config, source);
@@ -84,6 +87,7 @@ class MangaRepositoryImpl implements MangaRepository {
   Future<MangaDetail> getMangaInfo(String sourceId, String mangaId) async {
     final source = _sourceRegistry.get(sourceId);
     if (source == null) throw Exception('Source not found: $sourceId');
+    await source.ensureReady();
 
     // Hitomi: ensure gg.js is loaded before parsing manga info (needed for cover URL)
     if (source is Hitomi && source.needsGgRefresh) {
@@ -102,13 +106,72 @@ class MangaRepositoryImpl implements MangaRepository {
     final response = await _pipeline.executeWithFallback(
       config, source, () => source.prepareMangaInfoFetch(mangaId),
     );
-    return source.parseMangaInfo(response.data, mangaId);
+    var detail = source.parseMangaInfo(response.data, mangaId);
+    if (source is ArtworkAlbumSource && source.handlesArtworkAlbum(mangaId)) {
+      final allImages = <ArtworkImage>[];
+      final expectedCount = detail.artworkPostIds.length;
+      final pages = expectedCount == 0
+          ? 1
+          : ((expectedCount + 199) ~/ 200).clamp(1, 20).toInt();
+      for (var page = 1; page <= pages; page++) {
+        if (page > 1) {
+          await Future<void>.delayed(Duration(milliseconds: source.batchDelay));
+        }
+        final rawConfig = source.prepareArtworkImagesFetch(
+          mangaId,
+          detail,
+          page: page,
+        );
+        final imageConfig = _pipeline.mergeHeaders(rawConfig, source);
+        final imageResponse = await _pipeline.executeWithFallback(
+          imageConfig,
+          source,
+          () => source.prepareArtworkImagesFetch(mangaId, detail, page: page),
+        );
+        allImages.addAll(source.parseArtworkImages(imageResponse.data, detail));
+      }
+      if (detail.artworkPostIds.isNotEmpty) {
+        final order = <String, int>{
+          for (var i = 0; i < detail.artworkPostIds.length; i++)
+            detail.artworkPostIds[i]: i,
+        };
+        allImages.sort((a, b) =>
+            (order[a.id] ?? 1 << 30).compareTo(order[b.id] ?? 1 << 30));
+      }
+      final images = allImages;
+      detail = MangaDetail(
+        id: detail.id,
+        sourceId: detail.sourceId,
+        title: detail.title,
+        coverUrl: images.isNotEmpty ? (images.first.previewUrl ?? images.first.imageUrl) : detail.coverUrl,
+        description: detail.description,
+        author: detail.author,
+        tags: detail.tags,
+        altTitles: detail.altTitles,
+        status: detail.status,
+        latestChapter: detail.latestChapter,
+        updateTime: detail.updateTime,
+        headers: detail.headers,
+        chapters: detail.chapters,
+        workType: detail.workType,
+        sourceUrl: detail.sourceUrl,
+        publishedAt: detail.publishedAt,
+        viewCount: detail.viewCount,
+        likeCount: detail.likeCount,
+        downloadCount: detail.downloadCount,
+        favoriteCount: detail.favoriteCount,
+        artworkImages: images,
+        artworkPostIds: detail.artworkPostIds,
+      );
+    }
+    return detail;
   }
 
   @override
   Future<ChapterListResult> getChapterList(String sourceId, String mangaId, int page) async {
     final source = _sourceRegistry.get(sourceId);
     if (source == null) throw Exception('Source not found: $sourceId');
+    await source.ensureReady();
 
     var config = source.prepareChapterListFetch(mangaId, page);
     if (config == null) {
@@ -125,6 +188,7 @@ class MangaRepositoryImpl implements MangaRepository {
   Future<ChapterResult> getChapter(String sourceId, String mangaId, String chapterId, int page, {dynamic extra}) async {
     final source = _sourceRegistry.get(sourceId);
     if (source == null) throw Exception('Source not found: $sourceId');
+    await source.ensureReady();
     return _chapterPipeline.getChapter(mangaId, chapterId, page, source, extra: extra);
   }
 
@@ -140,6 +204,7 @@ class MangaRepositoryImpl implements MangaRepository {
     if (source == null) {
       throw Exception('Source not found: $sourceId');
     }
+    await source.ensureReady();
     yield* _chapterPipeline.getChapterStream(mangaId, chapterId, page, source, extra: extra);
   }
 }

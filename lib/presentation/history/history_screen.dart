@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:get_it/get_it.dart';
 import 'package:comic_reader/app/router/routes.dart';
+import 'package:comic_reader/domain/entities/entities.dart';
 import 'package:comic_reader/core/utils/responsive.dart';
 import 'package:comic_reader/data/local/reading_history_store.dart';
 import 'package:comic_reader/presentation/common/manga_cover_image.dart';
@@ -100,12 +101,14 @@ class _HistoryView extends StatelessWidget {
         ),
       ),
       title: Text(
-        e.mangaTitle.isEmpty ? '(未知漫画)' : e.mangaTitle,
+        e.mangaTitle.isEmpty ? '(未知作品)' : e.mangaTitle,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
       subtitle: Text(
-        e.chapterTitle.isEmpty ? '已阅读' : e.chapterTitle,
+        e.workType == WorkType.illustration
+            ? '插画 · ${e.chapterTitle.isEmpty ? '继续浏览' : e.chapterTitle}'
+            : (e.chapterTitle.isEmpty ? '已阅读' : e.chapterTitle),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),

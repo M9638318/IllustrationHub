@@ -10,6 +10,7 @@ class AppRoutes {
   static const settings = '/settings';
   static const webview = '/webview/:sourceId';
   static const pocTranslation = '/poc/translation';
+  static const artworkViewer = '/artwork-viewer/:sourceId/:mangaId';
 
   /// Build detail path with parameters.
   ///
@@ -25,6 +26,10 @@ class AppRoutes {
   static String readerPath(String sourceId, String mangaId, String chapterId) =>
       '/reader/${Uri.encodeComponent(sourceId)}/${Uri.encodeComponent(mangaId)}'
       '/${Uri.encodeComponent(chapterId)}';
+
+  /// Build full-screen illustration viewer path.
+  static String artworkViewerPath(String sourceId, String mangaId) =>
+      '/artwork-viewer/${Uri.encodeComponent(sourceId)}/${Uri.encodeComponent(mangaId)}';
 
   /// Build webview path with parameters.
   static String webviewPath(String sourceId) =>

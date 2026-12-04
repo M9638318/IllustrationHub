@@ -1,6 +1,7 @@
 import 'local_storage.dart';
+import 'package:comic_reader/domain/entities/work.dart';
 
-/// A single entry in the reading timeline (most-recent-first).
+/// A single manga-reading or illustration-browsing entry (most-recent-first).
 class HistoryEntry {
   final String sourceId;
   final String mangaId;
@@ -10,6 +11,7 @@ class HistoryEntry {
   final String chapterTitle;
   final int page;
   final String timestamp; // ISO8601
+  final WorkType workType;
 
   const HistoryEntry({
     required this.sourceId,
@@ -20,9 +22,10 @@ class HistoryEntry {
     required this.chapterTitle,
     required this.page,
     required this.timestamp,
+    this.workType = WorkType.manga,
   });
 
-  /// Identifies the manga (timeline keeps only the latest entry per manga).
+  /// Identifies a source work (timeline keeps only the latest entry per work).
   String get mangaKey => '${sourceId}_$mangaId';
 
   Map<String, dynamic> toJson() => {
@@ -34,6 +37,7 @@ class HistoryEntry {
         'chapterTitle': chapterTitle,
         'page': page,
         'timestamp': timestamp,
+        'workType': workType.name,
       };
 
   factory HistoryEntry.fromJson(Map<String, dynamic> json) => HistoryEntry(
@@ -45,10 +49,11 @@ class HistoryEntry {
         chapterTitle: json['chapterTitle'] as String? ?? '',
         page: json['page'] as int? ?? 0,
         timestamp: json['timestamp'] as String? ?? '',
+        workType: WorkType.fromJson(json['workType']),
       );
 }
 
-/// Stores reading progress per manga chapter.
+/// Stores reading/browsing progress per source work.
 class ReadingHistoryStore {
   final LocalStorage _storage;
   static const _key = 'reading_history';

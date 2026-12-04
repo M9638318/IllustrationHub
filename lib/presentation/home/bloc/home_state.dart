@@ -4,6 +4,8 @@ import 'package:comic_reader/data/local/category_store.dart';
 
 enum HomeStatus { initial, loading, loaded, updating }
 
+enum HomeWorkFilter { all, manga, illustration }
+
 /// Sentinel [selectedCategoryId] values for the virtual tabs.
 const String kAllCategoryId = '__all__';
 const String kUncategorizedId = '__uncategorized__';
@@ -22,6 +24,7 @@ class HomeState extends Equatable {
   // otherwise a real Category.id.
   final String? selectedCategoryId;
   final Map<String, List<String>> categoryMap; // mangaKey -> category ids
+  final HomeWorkFilter workFilter;
 
   const HomeState({
     this.status = HomeStatus.initial,
@@ -35,6 +38,7 @@ class HomeState extends Equatable {
     this.categories = const [],
     this.selectedCategoryId,
     this.categoryMap = const {},
+    this.workFilter = HomeWorkFilter.all,
   });
 
   HomeState copyWith({
@@ -49,6 +53,7 @@ class HomeState extends Equatable {
     List<Category>? categories,
     String? selectedCategoryId,
     Map<String, List<String>>? categoryMap,
+    HomeWorkFilter? workFilter,
   }) {
     return HomeState(
       status: status ?? this.status,
@@ -62,6 +67,7 @@ class HomeState extends Equatable {
       categories: categories ?? this.categories,
       selectedCategoryId: selectedCategoryId ?? this.selectedCategoryId,
       categoryMap: categoryMap ?? this.categoryMap,
+      workFilter: workFilter ?? this.workFilter,
     );
   }
 
@@ -71,17 +77,26 @@ class HomeState extends Equatable {
   /// Favorites filtered by the currently selected category tab.
   List<MangaSummary> get filteredFavorites {
     final id = selectedCategoryId;
-    if (id == null || id == kAllCategoryId) return favorites;
-    if (id == kUncategorizedId) {
-      return favorites.where((m) {
-        final ids = categoryMap['${m.sourceId}_${m.id}'];
-        return ids == null || ids.isEmpty;
-      }).toList();
-    }
-    return favorites.where((m) {
-      final ids = categoryMap['${m.sourceId}_${m.id}'];
-      return ids != null && ids.contains(id);
-    }).toList();
+    final categoryFiltered = id == null || id == kAllCategoryId
+        ? favorites
+        : id == kUncategorizedId
+            ? favorites.where((m) {
+                final ids = categoryMap['${m.sourceId}_${m.id}'];
+                return ids == null || ids.isEmpty;
+              }).toList()
+            : favorites.where((m) {
+                final ids = categoryMap['${m.sourceId}_${m.id}'];
+                return ids != null && ids.contains(id);
+              }).toList();
+    return switch (workFilter) {
+      HomeWorkFilter.all => categoryFiltered,
+      HomeWorkFilter.manga => categoryFiltered
+          .where((work) => work.workType == WorkType.manga)
+          .toList(),
+      HomeWorkFilter.illustration => categoryFiltered
+          .where((work) => work.workType == WorkType.illustration)
+          .toList(),
+    };
   }
 
   @override
@@ -97,5 +112,6 @@ class HomeState extends Equatable {
         categories,
         selectedCategoryId,
         categoryMap,
+        workFilter,
       ];
 }

@@ -53,7 +53,9 @@ class MangaGridCard extends StatelessWidget {
   String? get _metaText {
     final parts = <String>[];
     if (manga.chapterCount != null) {
-      parts.add('${manga.chapterCount}章');
+      parts.add(manga.workType == WorkType.illustration
+          ? '${manga.chapterCount}图'
+          : '${manga.chapterCount}章');
     }
     if (manga.popularityText != null && manga.popularityText!.isNotEmpty) {
       parts.add(manga.popularityText!);
@@ -142,10 +144,18 @@ class MangaListItem extends StatelessWidget {
   List<Widget> _buildChips(BuildContext context) {
     final chips = <Widget>[];
     if (manga.chapterCount != null) {
-      chips.add(_buildChip(context, '${manga.chapterCount}章'));
+      chips.add(_buildChip(
+        context,
+        manga.workType == WorkType.illustration
+            ? '${manga.chapterCount}图'
+            : '${manga.chapterCount}章',
+      ));
     }
     if (manga.popularityText != null && manga.popularityText!.isNotEmpty) {
       chips.add(_buildChip(context, manga.popularityText!));
+    }
+    if (manga.workType == WorkType.illustration) {
+      chips.add(_buildChip(context, '插画'));
     }
     if (manga.updateTime != null && manga.updateTime!.isNotEmpty) {
       chips.add(_buildChip(context, manga.updateTime!));

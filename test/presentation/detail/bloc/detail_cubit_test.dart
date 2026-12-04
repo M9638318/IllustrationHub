@@ -14,7 +14,11 @@ class MockFavoritesStore extends Mock implements FavoritesStore {}
 
 class MockReadingHistoryStore extends Mock implements ReadingHistoryStore {}
 
+class FakeMangaSummary extends Fake implements MangaSummary {}
+
 void main() {
+  setUpAll(() => registerFallbackValue(FakeMangaSummary()));
+
   late MockMangaRepository mockRepository;
   late MockFavoritesStore mockFavoritesStore;
   late MockReadingHistoryStore mockHistoryStore;
@@ -207,4 +211,50 @@ void main() {
       },
     );
   });
+  group('toggleFavorite', () {
+    test('preserves illustration type and metadata in the unified library', () async {
+      const artwork = MangaDetail(
+        id: mangaId,
+        sourceId: sourceId,
+        title: 'Illustration work',
+        coverUrl: 'https://example.com/preview.jpg',
+        author: 'sample_artist',
+        tags: ['blue_hair', 'solo'],
+        workType: WorkType.illustration,
+        sourceUrl: 'https://danbooru.donmai.us/posts/123',
+        chapters: [
+          ChapterItem(id: 'artwork', mangaId: mangaId, title: '查看原图'),
+        ],
+        artworkImages: [
+          ArtworkImage(
+            id: '123',
+            imageUrl: 'https://example.com/original.jpg',
+            previewUrl: 'https://example.com/preview.jpg',
+          ),
+        ],
+      );
+
+      when(() => mockRepository.getMangaInfo(sourceId, mangaId))
+          .thenAnswer((_) async => artwork);
+      when(() => mockFavoritesStore.isFavorite(sourceId, mangaId))
+          .thenAnswer((_) async => false);
+      when(() => mockHistoryStore.getReadChapters(sourceId, mangaId))
+          .thenAnswer((_) async => <String>{});
+      when(() => mockFavoritesStore.add(any())).thenAnswer((_) async {});
+
+      final cubit = build();
+      await cubit.loadDetail();
+      await cubit.toggleFavorite();
+
+      final saved = verify(() => mockFavoritesStore.add(captureAny()))
+          .captured
+          .single as MangaSummary;
+      expect(saved.workType, WorkType.illustration);
+      expect(saved.sourceUrl, artwork.sourceUrl);
+      expect(saved.tags, artwork.tags);
+      expect(saved.chapterCount, 1);
+      await cubit.close();
+    });
+  });
+
 }

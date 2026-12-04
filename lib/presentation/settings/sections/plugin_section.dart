@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'package:comic_reader/app/router/routes.dart';
 import 'package:comic_reader/data/sources/source_registry.dart';
 import 'package:comic_reader/presentation/common/login_dialog.dart';
+import 'package:comic_reader/data/sources/pixiv.dart';
+import 'package:comic_reader/presentation/artwork/pixiv_login_screen.dart';
 import '../bloc/settings_cubit.dart';
 import '../bloc/settings_state.dart';
 import 'section_widgets.dart';
@@ -25,6 +27,8 @@ class PluginSection extends StatelessWidget {
         buildSettingsSectionHeader('插件管理'),
         ...state.visiblePlugins.map((plugin) {
           final enabled = !state.disabledSources.contains(plugin.id);
+          final pixivLoggedIn = plugin.id == 'pixiv' &&
+              GetIt.instance<SourceRegistry>().get('pixiv')?.isAuthenticated == true;
           return ListTile(
             title: Row(
               children: [
@@ -52,7 +56,11 @@ class PluginSection extends StatelessWidget {
                   TextButton.icon(
                     onPressed: () => _navigateToVerify(context, plugin.id),
                     icon: const Icon(Icons.verified_user_outlined, size: 18),
-                    label: const Text('验证'),
+                    label: Text(
+                      plugin.id == 'pixiv'
+                          ? (pixivLoggedIn ? '重新授权' : '登录')
+                          : '验证',
+                    ),
                     style: TextButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
@@ -74,6 +82,17 @@ class PluginSection extends StatelessWidget {
 void _navigateToVerify(BuildContext context, String sourceId) async {
   final registry = GetIt.instance<SourceRegistry>();
   final source = registry.get(sourceId);
+  if (source is PixivSource) {
+    final result = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const PixivLoginScreen()),
+    );
+    if (result == true && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Pixiv 登录成功，授权令牌已安全保存')),
+      );
+    }
+    return;
+  }
   if (source != null && source.requiresLogin) {
     if (source.isAuthenticated && source.needsSessionRefresh) {
       // Already authenticated but the token is nearing expiry: proactively

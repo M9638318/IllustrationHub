@@ -7,8 +7,10 @@ import 'package:get_it/get_it.dart';
 import 'package:comic_reader/app/app.dart';
 import 'package:comic_reader/app/di/injection.dart';
 import 'package:comic_reader/data/local/auth_store.dart';
+import 'package:comic_reader/data/auth/pixiv_auth_service.dart';
 import 'package:comic_reader/data/local/settings_store.dart';
 import 'package:comic_reader/data/local/chapter_cache_service.dart';
+import 'package:comic_reader/data/local/tag_dictionary_store.dart';
 import 'package:comic_reader/data/local/download_manager.dart';
 import 'package:comic_reader/data/local/library_update_service.dart';
 import 'package:comic_reader/data/sources/source_registry.dart';
@@ -105,9 +107,13 @@ void main() async {
   // Initialize download manager
   await GetIt.instance<DownloadManager>().init();
 
+  // Load custom multilingual tag aliases before the first search can run.
+  await GetIt.instance<TagDictionaryStore>().init();
+
   // Initialize auth store and restore cookies to sources
   final authStore = GetIt.instance<AuthStore>();
   await authStore.init();
+  await GetIt.instance<PixivAuthService>().restore();
   final registry = GetIt.instance<SourceRegistry>();
   for (final source in registry.all) {
     final extra = authStore.getExtra(source.id);

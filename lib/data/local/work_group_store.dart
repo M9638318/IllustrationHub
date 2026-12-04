@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:comic_reader/data/local/local_storage.dart';
 import 'package:comic_reader/domain/entities/work_group.dart';
+import 'package:comic_reader/domain/entities/manga.dart';
 
 /// Persists user-confirmed [WorkGroup] groupings.
 ///
@@ -106,6 +107,86 @@ class WorkGroupStore {
     return null;
   }
 
+  /// Explicitly links two user-selected records. This is intentionally
+  /// separate from the conservative automatic title/author matcher.
+  Future<void> linkWorks(MangaSummary first, MangaSummary second) async {
+    if (first.workType != second.workType) {
+      throw ArgumentError('漫画与插画不能建立同一个跨站作品组');
+    }
+    if (first.sourceId == second.sourceId && first.id == second.id) return;
+
+    final all = await _loadAll();
+    final pairs = {
+      '${first.sourceId}\u0000${first.id}',
+      '${second.sourceId}\u0000${second.id}',
+    };
+    final matching = all.entries.where((entry) => entry.value.members.any(
+      (m) => pairs.contains('${m.sourceId}\u0000${m.mangaId}'),
+    )).toList();
+
+    final members = <String, WorkGroupMember>{};
+    for (final entry in matching) {
+      for (final member in entry.value.members) {
+        members['${member.sourceId}\u0000${member.mangaId}'] = member;
+      }
+    }
+    for (final work in [first, second]) {
+      members['${work.sourceId}\u0000${work.id}'] = WorkGroupMember(
+        sourceId: work.sourceId,
+        mangaId: work.id,
+        title: work.title,
+        coverUrl: work.coverUrl,
+        workType: work.workType,
+      );
+    }
+
+    final canonicalKey = matching.isNotEmpty
+        ? matching.first.key
+        : 'manual:${first.workType.name}:${first.sourceId}:${first.id}:${second.sourceId}:${second.id}';
+    final preferred = matching.isNotEmpty ? matching.first.value : null;
+    for (final entry in matching) {
+      all.remove(entry.key);
+    }
+    all[canonicalKey] = WorkGroup(
+      canonicalKey: canonicalKey,
+      displayTitle: preferred?.displayTitle.isNotEmpty == true
+          ? preferred!.displayTitle
+          : first.title,
+      author: preferred?.author.isNotEmpty == true
+          ? preferred!.author
+          : first.author,
+      workType: first.workType,
+      members: members.values.toList(),
+    );
+    await _persist(all);
+  }
+
+  /// Removes one member from its group. A group with fewer than two members
+  /// is removed completely because it no longer expresses a cross-source link.
+  Future<void> unlinkMember(String sourceId, String mangaId) async {
+    final all = await _loadAll();
+    String? groupKey;
+    WorkGroup? group;
+    for (final entry in all.entries) {
+      if (entry.value.members.any(
+        (m) => m.sourceId == sourceId && m.mangaId == mangaId,
+      )) {
+        groupKey = entry.key;
+        group = entry.value;
+        break;
+      }
+    }
+    if (groupKey == null || group == null) return;
+    final remaining = group.members.where((m) =>
+      !(m.sourceId == sourceId && m.mangaId == mangaId),
+    ).toList();
+    all.remove(groupKey);
+    if (remaining.length >= 2) {
+      all[groupKey] = group.copyWith(members: remaining);
+    }
+    await _persist(all);
+  }
+
   // ---------------------------------------------------------------------------
   // Convenience: build + save groups from a flat list of summaries.
   // ---------------------------------------------------------------------------
@@ -120,21 +201,44 @@ class WorkGroupStore {
     final groups = WorkGroupMatcher.group(List.from(summaries));
     if (merge) {
       final existing = await _loadAll();
-      for (final g in groups) {
-        final prev = existing[g.canonicalKey];
-        if (prev != null) {
-          // Merge members: add any new (sourceId, mangaId) pairs.
-          final merged = List<WorkGroupMember>.from(prev.members);
-          for (final m in g.members) {
-            if (!merged.any(
-                (e) => e.sourceId == m.sourceId && e.mangaId == m.mangaId)) {
-              merged.add(m);
-            }
-          }
-          existing[g.canonicalKey] = prev.copyWith(members: merged);
-        } else {
-          existing[g.canonicalKey] = g;
+      for (final group in groups) {
+        final incomingPairs = group.members
+            .map((m) => '${m.sourceId}\u0000${m.mangaId}')
+            .toSet();
+        final matching = existing.entries.where((entry) {
+          if (entry.key == group.canonicalKey) return true;
+          return entry.value.members.any((m) =>
+              incomingPairs.contains('${m.sourceId}\u0000${m.mangaId}'));
+        }).toList();
+
+        if (matching.isEmpty) {
+          existing[group.canonicalKey] = group;
+          continue;
         }
+
+        final primary = matching.first;
+        final mergedMembers = <String, WorkGroupMember>{};
+        for (final entry in matching) {
+          for (final member in entry.value.members) {
+            mergedMembers['${member.sourceId}\u0000${member.mangaId}'] = member;
+          }
+        }
+        for (final member in group.members) {
+          mergedMembers['${member.sourceId}\u0000${member.mangaId}'] = member;
+        }
+        for (final entry in matching.skip(1)) {
+          existing.remove(entry.key);
+        }
+        existing.remove(group.canonicalKey);
+        existing[primary.key] = primary.value.copyWith(
+          displayTitle: primary.value.displayTitle.isNotEmpty
+              ? primary.value.displayTitle
+              : group.displayTitle,
+          author: primary.value.author.isNotEmpty
+              ? primary.value.author
+              : group.author,
+          members: mergedMembers.values.toList(),
+        );
       }
       await _persist(existing);
       return existing.values.toList();

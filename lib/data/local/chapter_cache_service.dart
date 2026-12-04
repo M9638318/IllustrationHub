@@ -709,6 +709,110 @@ class ChapterCacheService {
     );
   }
 
+  /// Download original illustration images into the dedicated `artwork`
+  /// cache folder. Existing files are skipped by image index, so the method
+  /// can safely resume after pause/retry or an app restart.
+  ///
+  /// [startIndex] allows the viewer to save one selected image while keeping
+  /// its stable index in the full artwork gallery.
+  Future<ChapterDownloadResult> downloadArtworkImages({
+    required String sourceId,
+    required String mangaId,
+    required List<ArtworkImage> images,
+    int startIndex = 0,
+    void Function(int completed, int total)? onProgress,
+    CancelToken? cancelToken,
+  }) async {
+    if (kIsWeb) {
+      return ChapterDownloadResult(
+        cancelled: false,
+        completedImages: 0,
+        failedImageIndexes: List.generate(images.length, (i) => startIndex + i),
+      );
+    }
+
+    var completed = 0;
+    final failed = <int>{};
+    Future<void> downloadOne(int localIndex) async {
+      final stableIndex = startIndex + localIndex;
+      final cached = await getImageFile(sourceId, mangaId, 'artwork', stableIndex);
+      if (cached != null) {
+        completed++;
+        onProgress?.call(completed, images.length);
+        return;
+      }
+      if (cancelToken?.isCancelled ?? false) {
+        failed.add(stableIndex);
+        onProgress?.call(completed, images.length);
+        return;
+      }
+
+      final image = images[localIndex];
+      var attempt = 0;
+      while (attempt <= _maxImageRetries) {
+        try {
+          final response = await _dio.get<List<int>>(
+            ImageProxy.url(image.imageUrl),
+            options: Options(
+              headers: image.headers,
+              responseType: ResponseType.bytes,
+            ),
+            cancelToken: cancelToken,
+          );
+          final bytes = response.data;
+          if (bytes == null || bytes.isEmpty) {
+            throw const FormatException('Empty artwork image response');
+          }
+          await saveImage(
+            sourceId,
+            mangaId,
+            'artwork',
+            stableIndex,
+            Uint8List.fromList(bytes),
+            contentType: response.headers.value('content-type') ?? image.mimeType,
+          );
+          completed++;
+          onProgress?.call(completed, images.length);
+          return;
+        } on DioException catch (error) {
+          if (error.type == DioExceptionType.cancel) rethrow;
+          attempt++;
+          if (attempt > _maxImageRetries) {
+            failed.add(stableIndex);
+            onProgress?.call(completed, images.length);
+            return;
+          }
+        } catch (error) {
+          _log.warning('Failed to save artwork image $stableIndex: $error');
+          failed.add(stableIndex);
+          onProgress?.call(completed, images.length);
+          return;
+        }
+      }
+    }
+
+    try {
+      for (var start = 0; start < images.length; start += _maxConcurrentImagesPerChapter) {
+        final end = (start + _maxConcurrentImagesPerChapter).clamp(0, images.length);
+        await Future.wait([for (var i = start; i < end; i++) downloadOne(i)]);
+      }
+      return ChapterDownloadResult(
+        cancelled: cancelToken?.isCancelled ?? false,
+        completedImages: completed,
+        failedImageIndexes: failed.toList()..sort(),
+      );
+    } on DioException catch (error) {
+      if (error.type == DioExceptionType.cancel) {
+        return ChapterDownloadResult(
+          cancelled: true,
+          completedImages: completed,
+          failedImageIndexes: failed.toList()..sort(),
+        );
+      }
+      rethrow;
+    }
+  }
+
   /// Delete cached images for a specific chapter.
   Future<void> deleteChapter(
     String sourceId,

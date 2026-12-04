@@ -24,7 +24,8 @@ android {
         applicationId = "com.comicreader.comic_reader"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        // IllustrationHub targets Android 7.0 (API 24) and newer.
+        minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName

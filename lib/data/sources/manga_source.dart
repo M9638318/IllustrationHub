@@ -33,6 +33,13 @@ abstract class MangaSource {
   /// Whether this source is disabled
   bool get disabled => false;
 
+  /// Called before repository operations. Sources with expiring sessions may refresh here.
+  Future<void> ensureReady() async {}
+
+  /// Content types provided by this source. Existing adapters default to manga;
+  /// illustration adapters override this with `{WorkType.illustration}`.
+  Set<WorkType> get supportedWorkTypes => const {WorkType.manga};
+
   /// Whether this source requires a proxy/VPN (科学上网) to access
   bool get needsProxy => false;
 
@@ -204,6 +211,7 @@ abstract class MangaSource {
     disabled: disabled,
     needsProxy: needsProxy,
     isAdult: isAdult,
+    supportedWorkTypes: supportedWorkTypes,
   );
 
   // --- Discovery ---

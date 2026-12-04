@@ -5,9 +5,11 @@ import 'package:comic_reader/domain/repositories/manga_repository.dart';
 import 'package:comic_reader/data/sources/source_registry.dart';
 import 'package:comic_reader/data/local/work_group_store.dart';
 import 'package:comic_reader/data/local/settings_store.dart';
+import 'package:comic_reader/data/local/tag_dictionary_store.dart';
 import 'package:comic_reader/core/utils/keyword_blacklist.dart';
 import 'package:comic_reader/core/ai/ai_service.dart';
 import 'search_state.dart';
+import 'search_filters.dart';
 
 class SearchCubit extends Cubit<SearchState> {
   final MangaRepository _repository;
@@ -15,6 +17,7 @@ class SearchCubit extends Cubit<SearchState> {
   final AiService? _aiService;
   final WorkGroupStore? _workGroupStore;
   final SettingsStore? _settingsStore;
+  final TagDictionaryStore? _tagDictionaryStore;
   final Set<String> _seenRawIds = {};
   final Map<String, Set<String>> _seenRawIdsBySource = {};
 
@@ -24,11 +27,13 @@ class SearchCubit extends Cubit<SearchState> {
     AiService? aiService,
     WorkGroupStore? workGroupStore,
     SettingsStore? settingsStore,
+    TagDictionaryStore? tagDictionaryStore,
   })  : _repository = repository,
         _registry = registry,
         _aiService = aiService,
         _workGroupStore = workGroupStore,
         _settingsStore = settingsStore,
+        _tagDictionaryStore = tagDictionaryStore,
         super(const SearchState());
 
   void init([String? initialSourceId]) {
@@ -74,6 +79,31 @@ class SearchCubit extends Cubit<SearchState> {
   void setSortMode(SearchSortMode mode) {
     if (mode == state.sortMode) return;
     emit(state.copyWith(sortMode: mode));
+  }
+
+  /// Apply shared advanced filters and rerun the current query so previously
+  /// filtered-out results can reappear when a constraint is removed.
+  Future<void> setFilters(SearchFilters filters) async {
+    if (filters == state.filters) return;
+    emit(state.copyWith(filters: filters));
+    if (state.keyword.isNotEmpty) {
+      await _dispatchSearch(state.keyword);
+    }
+  }
+
+  Future<List<MangaSummary>> _applyResultFilters(
+      List<MangaSummary> results) async {
+    final notBlacklisted = await _applyKeywordBlacklist(results);
+    final filters = state.filters;
+    final dictionary = _tagDictionaryStore;
+    if (dictionary != null) {
+      await dictionary.resolveTags([
+        ...notBlacklisted.expand((work) => work.tags),
+        ...filters.rawTagTokens,
+      ]);
+    }
+    if (filters.isEmpty) return notBlacklisted;
+    return notBlacklisted.where(filters.matches).toList(growable: false);
   }
 
   void setAiMode(bool enabled) {
@@ -173,7 +203,7 @@ class SearchCubit extends Cubit<SearchState> {
       _seenRawIds
         ..clear()
         ..addAll(rawResults.map((m) => m.id));
-      final results = await _applyKeywordBlacklist(rawResults);
+      final results = await _applyResultFilters(rawResults);
       emit(state.copyWith(
         status: SearchStatus.loaded,
         results: results,
@@ -197,7 +227,7 @@ class SearchCubit extends Cubit<SearchState> {
         return;
       }
 
-      final newResults = await _applyKeywordBlacklist(unseenRaw);
+      final newResults = await _applyResultFilters(unseenRaw);
       emit(state.copyWith(
         status: SearchStatus.loaded,
         results: [...state.results, ...newResults],
@@ -229,7 +259,7 @@ class SearchCubit extends Cubit<SearchState> {
       _seenRawIds
         ..clear()
         ..addAll(rawResults.map((m) => m.id));
-      final results = await _applyKeywordBlacklist(rawResults);
+      final results = await _applyResultFilters(rawResults);
       emit(state.copyWith(
         status: SearchStatus.loaded,
         results: results,
@@ -254,7 +284,12 @@ class SearchCubit extends Cubit<SearchState> {
     final trimmed = keyword.trim();
     if (trimmed.isEmpty) return;
 
-    final sources = _registry.enabled;
+    final sources = switch (state.filters.workType) {
+      WorkTypeFilter.manga => _registry.enabledForWorkType(WorkType.manga),
+      WorkTypeFilter.illustration =>
+        _registry.enabledForWorkType(WorkType.illustration),
+      WorkTypeFilter.all => _registry.enabled,
+    };
     if (sources.isEmpty) {
       emit(state.copyWith(
         aggregateMode: true,
@@ -288,7 +323,7 @@ class SearchCubit extends Cubit<SearchState> {
       try {
         final rawResults = await _repository.searchManga(s.id, trimmed, s.firstPage, {});
         _seenRawIdsBySource[s.id] = rawResults.map((m) => m.id).toSet();
-        final results = await _applyKeywordBlacklist(rawResults);
+        final results = await _applyResultFilters(rawResults);
         _updateSlice(
           s.id,
           (prev) => prev.copyWith(
@@ -351,7 +386,7 @@ class SearchCubit extends Cubit<SearchState> {
         return;
       }
 
-      final newResults = await _applyKeywordBlacklist(unseenRaw);
+      final newResults = await _applyResultFilters(unseenRaw);
       _updateSlice(
         sourceId,
         (prev) => prev.copyWith(
@@ -386,7 +421,7 @@ class SearchCubit extends Cubit<SearchState> {
     try {
       final rawResults = await _repository.searchManga(sourceId, state.keyword, firstPage, {});
       _seenRawIdsBySource[sourceId] = rawResults.map((m) => m.id).toSet();
-      final results = await _applyKeywordBlacklist(rawResults);
+      final results = await _applyResultFilters(rawResults);
       _updateSlice(
         sourceId,
         (prev) => prev.copyWith(
@@ -431,7 +466,11 @@ class SearchCubit extends Cubit<SearchState> {
   String _dedupKey(MangaSummary m) {
     final title = _normalizeTitle(m.title);
     final author = _normalizeTitle(m.author);
-    return author.isEmpty ? title : '$title\u0000$author';
+    // Manga and illustration titles are separate namespaces; a comic and an
+    // artwork sharing a caption must never collapse into one result.
+    if (title.isEmpty) return '${m.workType.name}:${m.sourceId}:${m.id}';
+    final identity = author.isEmpty ? title : '$title\u0000$author';
+    return '${m.workType.name}:$identity';
   }
 
   /// Normalize a title/author for cross-source matching: trim, collapse

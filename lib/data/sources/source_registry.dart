@@ -1,3 +1,4 @@
+import 'package:comic_reader/domain/entities/work.dart';
 import 'manga_source.dart';
 
 /// Registry of all available manga source plugins.
@@ -37,6 +38,11 @@ class SourceRegistry {
               !_disabledSourceIds.contains(s.id) &&
               (!s.isAdult || _adultUnlocked))
           .toList();
+
+  /// Get enabled sources that can provide the requested content type.
+  List<MangaSource> enabledForWorkType(WorkType workType) => enabled
+      .where((source) => source.supportedWorkTypes.contains(workType))
+      .toList();
 
   /// Get the default source
   MangaSource? get defaultSource =>

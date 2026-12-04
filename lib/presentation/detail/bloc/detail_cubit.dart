@@ -3,12 +3,14 @@ import 'package:comic_reader/domain/entities/entities.dart';
 import 'package:comic_reader/domain/repositories/manga_repository.dart';
 import 'package:comic_reader/data/local/favorites_store.dart';
 import 'package:comic_reader/data/local/reading_history_store.dart';
+import 'package:comic_reader/data/local/tag_dictionary_store.dart';
 import 'detail_state.dart';
 
 class DetailCubit extends Cubit<DetailState> {
   final MangaRepository _repository;
   final FavoritesStore _favoritesStore;
   final ReadingHistoryStore _historyStore;
+  final TagDictionaryStore? _tagDictionaryStore;
   final String sourceId;
   final String mangaId;
 
@@ -16,17 +18,20 @@ class DetailCubit extends Cubit<DetailState> {
     required MangaRepository repository,
     required FavoritesStore favoritesStore,
     required ReadingHistoryStore historyStore,
+    TagDictionaryStore? tagDictionaryStore,
     required this.sourceId,
     required this.mangaId,
   })  : _repository = repository,
         _favoritesStore = favoritesStore,
         _historyStore = historyStore,
+        _tagDictionaryStore = tagDictionaryStore,
         super(const DetailState());
 
   Future<void> loadDetail() async {
     emit(state.copyWith(status: DetailStatus.loading));
     try {
       final manga = await _repository.getMangaInfo(sourceId, mangaId);
+      await _tagDictionaryStore?.resolveTags(manga.tags);
       final isFav = await _favoritesStore.isFavorite(sourceId, mangaId);
       emit(state.copyWith(status: DetailStatus.loaded, manga: manga, isFavorite: isFav));
       await loadChapters();
@@ -40,6 +45,7 @@ class DetailCubit extends Cubit<DetailState> {
   Future<void> refresh() async {
     try {
       final manga = await _repository.getMangaInfo(sourceId, mangaId);
+      await _tagDictionaryStore?.resolveTags(manga.tags);
       final isFav = await _favoritesStore.isFavorite(sourceId, mangaId);
       emit(state.copyWith(status: DetailStatus.loaded, manga: manga, isFavorite: isFav));
       await loadChapters();
@@ -176,16 +182,11 @@ class DetailCubit extends Cubit<DetailState> {
     emit(state.copyWith(isFavorite: willBeFavorite));
 
     if (willBeFavorite) {
-      await _favoritesStore.add(MangaSummary(
-        id: manga.id,
-        sourceId: manga.sourceId,
-        title: manga.title,
-        coverUrl: manga.coverUrl,
-        author: manga.author,
-        latestChapter: manga.latestChapter,
-        updateTime: manga.updateTime,
-        headers: manga.headers,
-      ));
+      // Keep the content type and artwork metadata when favoriting from the
+      // detail page. Building a legacy MangaSummary manually would silently
+      // turn illustrations back into manga because `workType` defaults to
+      // WorkType.manga.
+      await _favoritesStore.add(manga.toSummary());
     } else {
       await _favoritesStore.remove(sourceId, mangaId);
     }

@@ -15,6 +15,7 @@ import 'sections/proxy_section.dart';
 import 'sections/reader_enhancements_section.dart';
 import 'sections/reading_section.dart';
 import 'sections/keyword_blacklist_section.dart';
+import 'sections/tag_dictionary_section.dart';
 import 'sections/theme_section.dart';
 import 'sections/translation_section.dart';
 
@@ -47,6 +48,7 @@ class _SettingsView extends StatelessWidget {
               if (kIsWeb) const WebProxySection() else ProxySection(state: state),
               AdultContentSection(state: state),
               KeywordBlacklistSection(state: state),
+              const TagDictionarySection(),
               const AiSection(),
               // Web 端翻译跑不起来（TranslationCacheStore 全 no-op、
               // NativeMangaTextExtractor 依赖 dart:io），整段隐藏。

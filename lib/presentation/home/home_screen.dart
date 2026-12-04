@@ -180,7 +180,7 @@ class _HomeViewState extends State<_HomeView> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('确认删除'),
-        content: Text('确定要从书架移除 $count 部漫画吗？'),
+        content: Text('确定要从书架移除 $count 部作品吗？'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -273,6 +273,7 @@ class _HomeViewState extends State<_HomeView> {
     return Column(
       children: [
         _buildCategoryTabs(context, state),
+        _buildWorkTypeTabs(context, state),
         Expanded(
           child: filtered.isEmpty
               ? _buildEmptyCategory(context)
@@ -330,6 +331,32 @@ class _HomeViewState extends State<_HomeView> {
     );
   }
 
+  Widget _buildWorkTypeTabs(BuildContext context, HomeState state) {
+    const filters = <(HomeWorkFilter, String)>[
+      (HomeWorkFilter.all, '全部作品'),
+      (HomeWorkFilter.manga, '漫画'),
+      (HomeWorkFilter.illustration, '插画'),
+    ];
+    return SizedBox(
+      height: 42,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+        itemCount: filters.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final filter = filters[index];
+          return ChoiceChip(
+            visualDensity: VisualDensity.compact,
+            label: Text(filter.$2),
+            selected: state.workFilter == filter.$1,
+            onSelected: (_) => context.read<HomeCubit>().selectWorkFilter(filter.$1),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildEmptyCategory(BuildContext context) {
     return Center(
       child: Column(
@@ -338,7 +365,7 @@ class _HomeViewState extends State<_HomeView> {
           Icon(Icons.filter_none, size: 64, color: Colors.grey.shade400),
           const SizedBox(height: 12),
           Text(
-            '该分类暂无漫画',
+            '当前分类和内容类型下暂无作品',
             style: Theme.of(
               context,
             ).textTheme.bodyMedium?.copyWith(color: Colors.grey),

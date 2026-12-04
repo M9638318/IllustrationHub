@@ -7,6 +7,7 @@ import 'package:comic_reader/data/remote/cors_proxy_interceptor.dart';
 import 'package:comic_reader/data/remote/cloudflare_interceptor.dart';
 import 'package:comic_reader/data/remote/webview_fetcher.dart';
 import 'package:comic_reader/data/sources/source_registry.dart';
+import 'package:comic_reader/data/sources/danbooru.dart';
 import 'package:comic_reader/data/sources/copy_manga.dart';
 import 'package:comic_reader/data/sources/manhuagui_mobile.dart';
 import 'package:comic_reader/data/sources/jm_comic.dart';
@@ -36,6 +37,8 @@ import 'package:comic_reader/data/sources/mgread.dart';
 import 'package:comic_reader/data/sources/weeb_central.dart';
 import 'package:comic_reader/data/sources/vymanga.dart';
 import 'package:comic_reader/data/sources/mangago.dart';
+import 'package:comic_reader/data/sources/pixiv.dart';
+import 'package:comic_reader/data/auth/pixiv_auth_service.dart';
 import 'package:comic_reader/data/sources/hmjd9.dart';
 import 'package:comic_reader/data/sources/mmero.dart';
 import 'package:comic_reader/data/sources/haokan_manhua.dart';
@@ -62,6 +65,7 @@ import 'package:comic_reader/data/local/auth_store.dart';
 import 'package:comic_reader/data/local/update_store.dart';
 import 'package:comic_reader/data/local/ai_metadata_store.dart';
 import 'package:comic_reader/data/local/work_group_store.dart';
+import 'package:comic_reader/data/local/tag_dictionary_store.dart';
 import 'package:comic_reader/data/local/library_update_service.dart';
 import 'package:comic_reader/data/local/backup_service.dart';
 import 'package:comic_reader/data/local/download_manager.dart';
@@ -112,6 +116,9 @@ void configureDependencies() {
   getIt.registerLazySingleton<WorkGroupStore>(
     () => WorkGroupStore(storage: getIt<LocalStorage>()),
   );
+  getIt.registerLazySingleton<TagDictionaryStore>(
+    () => TagDictionaryStore(storage: getIt<LocalStorage>()),
+  );
 
   // HTTP Client
   // WebView-based fetcher for Cloudflare JA3-bound sources (native only;
@@ -126,6 +133,12 @@ void configureDependencies() {
     httpClient.addInterceptor(CorsProxyInterceptor());
   }
   getIt.registerSingleton<HttpClient>(httpClient);
+  getIt.registerLazySingleton<PixivAuthService>(
+    () => PixivAuthService(
+      httpClient: getIt<HttpClient>(),
+      secureStore: getIt<SecureStore>(),
+    ),
+  );
 
   // AI (BYOK — user brings their own API key; no first-party backend).
   getIt.registerLazySingleton<AiConfigStore>(
@@ -207,6 +220,8 @@ void configureDependencies() {
   registry.register(HanabiManga());
   registry.register(Manwaye());
   registry.register(MyComic());
+  registry.register(DanbooruSource());
+  registry.register(PixivSource(authService: getIt<PixivAuthService>()));
   getIt.registerSingleton<SourceRegistry>(registry);
 
   // Repository

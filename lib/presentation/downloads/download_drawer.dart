@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:comic_reader/data/local/download_manager.dart';
+import 'package:comic_reader/presentation/artwork/artwork_viewer_screen.dart';
 
 /// Bottom sheet showing the download queue.
 class DownloadDrawer extends StatelessWidget {
@@ -74,7 +75,7 @@ class DownloadDrawer extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         children: [
-          Text('下载队列 ($total)', style: Theme.of(context).textTheme.titleMedium),
+          Text('下载管理 ($total)', style: Theme.of(context).textTheme.titleMedium),
           const Spacer(),
           if (active > 0)
             Text(
@@ -126,14 +127,36 @@ class DownloadDrawer extends StatelessWidget {
     return GestureDetector(
       onLongPress: () => _confirmRemove(context, task, manager),
       child: ListTile(
-        leading: _statusIcon(task.status),
+        onTap: task.isArtwork
+            ? () {
+                final navigator = Navigator.of(context);
+                navigator.pop();
+                navigator.push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ArtworkViewerScreen(
+                      title: task.mangaTitle,
+                      images: task.artworkImages ?? const [],
+                      sourceId: task.sourceId,
+                      mangaId: task.mangaId,
+                      coverUrl: task.artworkCoverUrl,
+                      initialIndex: 0,
+                    ),
+                  ),
+                );
+              }
+            : null,
+        leading: task.isArtwork
+            ? const Icon(Icons.image_outlined, color: Colors.deepPurple)
+            : _statusIcon(task.status),
         title: Text(
           task.chapterTitle,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
         subtitle: Text(
-          task.mangaTitle,
+          task.isArtwork
+              ? '${task.mangaTitle} · 插画原图${task.status == DownloadTaskStatus.completed ? ' · 已下载，可离线打开' : ''}'
+              : task.mangaTitle,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -192,6 +215,10 @@ class DownloadDrawer extends StatelessWidget {
           label: Text('${task.failedImageIndexes.length}张失败，点击重试'),
           onPressed: () => manager.retryTask(task.key),
         );
+      case DownloadTaskStatus.completed:
+        return task.isArtwork
+            ? const Icon(Icons.check_circle, color: Colors.green)
+            : null;
       default:
         return null;
     }
@@ -206,7 +233,11 @@ class DownloadDrawer extends StatelessWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('移除任务'),
-        content: Text('确定移除 "${task.chapterTitle}" 的下载任务？'),
+        content: Text(
+          task.isArtwork && task.status == DownloadTaskStatus.completed
+              ? '确定移除这个本地插画图库入口吗？已缓存的图片文件不会被删除。'
+              : '确定移除 "${task.chapterTitle}" 的下载任务？',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),

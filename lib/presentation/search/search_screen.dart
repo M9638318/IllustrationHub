@@ -8,10 +8,12 @@ import 'package:comic_reader/data/sources/source_registry.dart';
 import 'package:comic_reader/core/ai/ai_service.dart';
 import 'package:comic_reader/data/local/work_group_store.dart';
 import 'package:comic_reader/data/local/settings_store.dart';
+import 'package:comic_reader/data/local/tag_dictionary_store.dart';
 import 'package:comic_reader/presentation/common/manga_cover_image.dart';
 import 'package:comic_reader/app/router/routes.dart';
 import 'bloc/search_cubit.dart';
 import 'bloc/search_state.dart';
+import 'bloc/search_filters.dart';
 
 class SearchScreen extends StatelessWidget {
   const SearchScreen({super.key});
@@ -25,6 +27,7 @@ class SearchScreen extends StatelessWidget {
         aiService: GetIt.instance<AiService>(),
         workGroupStore: GetIt.instance<WorkGroupStore>(),
         settingsStore: GetIt.instance<SettingsStore>(),
+        tagDictionaryStore: GetIt.instance<TagDictionaryStore>(),
       )..init(),
       child: const _SearchView(),
     );
@@ -71,6 +74,17 @@ class _SearchViewState extends State<_SearchView> {
     );
   }
 
+  Future<void> _showAdvancedFilters(
+      BuildContext context, SearchCubit cubit) async {
+    final filters = await showModalBottomSheet<SearchFilters>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _AdvancedSearchSheet(initial: cubit.state.filters),
+    );
+    if (filters != null) await cubit.setFilters(filters);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -79,7 +93,7 @@ class _SearchViewState extends State<_SearchView> {
           controller: _controller,
           autofocus: true,
           decoration: const InputDecoration(
-            hintText: '搜索漫画...',
+            hintText: '搜索漫画或插画...',
             border: InputBorder.none,
           ),
           textInputAction: TextInputAction.search,
@@ -101,7 +115,8 @@ class _SearchViewState extends State<_SearchView> {
                 prev.sourceId != curr.sourceId ||
                 prev.aiMode != curr.aiMode ||
                 prev.aiInterpretation != curr.aiInterpretation ||
-                prev.sortMode != curr.sortMode,
+                prev.sortMode != curr.sortMode ||
+                prev.filters != curr.filters,
             builder: (context, state) {
               final cubit = context.read<SearchCubit>();
               return Padding(
@@ -174,8 +189,8 @@ class _SearchViewState extends State<_SearchView> {
                                 loaded.any((item) => item.likeCount != null),
                               SearchSortMode.downloads =>
                                 loaded.any((item) => item.downloadCount != null),
-                              SearchSortMode.newest =>
-                                loaded.any((item) => item.updateTime != null),
+                              SearchSortMode.newest => loaded.any((item) =>
+                                  item.publishedAt != null || item.updateTime != null),
                               SearchSortMode.relevance => true,
                             };
                             if (!supported && mode != SearchSortMode.relevance) {
@@ -187,6 +202,22 @@ class _SearchViewState extends State<_SearchView> {
                               );
                             }
                           },
+                        ),
+                        const SizedBox(width: 2),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            minimumSize: const Size(0, 32),
+                          ),
+                          onPressed: () => _showAdvancedFilters(context, cubit),
+                          icon: const Icon(Icons.tune, size: 17),
+                          label: Text(
+                            state.filters.activeCount == 0
+                                ? '筛选'
+                                : '筛选 ${state.filters.activeCount}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
                         ),
                       ],
                     ),
@@ -225,6 +256,209 @@ class _SearchViewState extends State<_SearchView> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _AdvancedSearchSheet extends StatefulWidget {
+  final SearchFilters initial;
+
+  const _AdvancedSearchSheet({required this.initial});
+
+  @override
+  State<_AdvancedSearchSheet> createState() => _AdvancedSearchSheetState();
+}
+
+class _AdvancedSearchSheetState extends State<_AdvancedSearchSheet> {
+  late final TextEditingController _requiredTags =
+      TextEditingController(text: widget.initial.requiredTagsText);
+  late final TextEditingController _excludedTags =
+      TextEditingController(text: widget.initial.excludedTagsText);
+  late final TextEditingController _author =
+      TextEditingController(text: widget.initial.authorQuery);
+  late WorkTypeFilter _workType = widget.initial.workType;
+  DateTime? _from = widget.initial.publishedFrom;
+  DateTime? _to = widget.initial.publishedTo;
+
+  @override
+  void dispose() {
+    _requiredTags.dispose();
+    _excludedTags.dispose();
+    _author.dispose();
+    super.dispose();
+  }
+
+  String _dateLabel(DateTime? date) => date == null
+      ? '不限'
+      : '${date.year.toString().padLeft(4, '0')}-'
+          '${date.month.toString().padLeft(2, '0')}-'
+          '${date.day.toString().padLeft(2, '0')}';
+
+  Future<DateTime?> _pickDate(DateTime? current, {DateTime? firstDate}) {
+    final now = DateTime.now();
+    return showDatePicker(
+      context: context,
+      initialDate: current ?? firstDate ?? now,
+      firstDate: DateTime(1990),
+      lastDate: DateTime(now.year + 5),
+    );
+  }
+
+  void _apply() {
+    if (_from != null && _to != null && _from!.isAfter(_to!)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('开始日期不能晚于结束日期')),
+      );
+      return;
+    }
+    Navigator.of(context).pop(SearchFilters(
+      requiredTagsText: _requiredTags.text.trim(),
+      excludedTagsText: _excludedTags.text.trim(),
+      authorQuery: _author.text.trim(),
+      workType: _workType,
+      publishedFrom: _from,
+      publishedTo: _to,
+    ));
+  }
+
+  void _clear() {
+    setState(() {
+      _requiredTags.clear();
+      _excludedTags.clear();
+      _author.clear();
+      _workType = WorkTypeFilter.all;
+      _from = null;
+      _to = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.82,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 8),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text('高级搜索筛选',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                  ),
+                  TextButton(onPressed: _clear, child: const Text('清除')),
+                  IconButton(
+                    tooltip: '关闭',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                children: [
+                  const Text('内容类型', style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  SegmentedButton<WorkTypeFilter>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(value: WorkTypeFilter.all, label: Text('全部')),
+                      ButtonSegment(value: WorkTypeFilter.manga, label: Text('漫画')),
+                      ButtonSegment(value: WorkTypeFilter.illustration, label: Text('插画')),
+                    ],
+                    selected: {_workType},
+                    onSelectionChanged: (selected) =>
+                        setState(() => _workType = selected.first),
+                  ),
+                  const SizedBox(height: 18),
+                  TextField(
+                    controller: _requiredTags,
+                    decoration: const InputDecoration(
+                      labelText: '必须包含的标签',
+                      hintText: '例如：白发, 制服, 猫耳',
+                      helperText: '多个标签用逗号分隔；作品必须同时包含这些标签',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _excludedTags,
+                    decoration: const InputDecoration(
+                      labelText: '排除标签',
+                      hintText: '例如：机甲, 恐怖',
+                      helperText: '匹配任意一个排除标签的作品都会隐藏',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _author,
+                    decoration: const InputDecoration(
+                      labelText: '作者筛选',
+                      hintText: '输入作者名称关键词',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  const Text('发布时间 / 更新时间',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final date = await _pickDate(_from);
+                            if (date != null) setState(() => _from = date);
+                          },
+                          icon: const Icon(Icons.calendar_today, size: 16),
+                          label: Text('从 ${_dateLabel(_from)}'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final date = await _pickDate(_to, firstDate: _from);
+                            if (date != null) setState(() => _to = date);
+                          },
+                          icon: const Icon(Icons.event, size: 16),
+                          label: Text('到 ${_dateLabel(_to)}'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    '筛选在本地对已返回的作品信息执行。来源没有提供标签或日期时，该作品无法通过相应条件；未提供这些信息的来源不会被假装成已支持服务器筛选。',
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ],
+              ),
+            ),
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _apply,
+                    icon: const Icon(Icons.search),
+                    label: const Text('应用筛选并重新搜索'),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -1,10 +1,19 @@
 import 'package:equatable/equatable.dart';
 import 'package:comic_reader/domain/entities/entities.dart';
+import 'search_filters.dart';
 
 enum SearchStatus { initial, loading, loaded, error, loadingMore }
 
 /// Client-side ordering for the currently loaded search results.
 enum SearchSortMode { relevance, views, likes, downloads, newest }
+
+int? _parseWorkTimestamp(MangaSummary manga) {
+  final publishedAt = manga.publishedAt;
+  final value = publishedAt != null && publishedAt.trim().isNotEmpty
+      ? publishedAt
+      : manga.updateTime;
+  return _parseUpdateTimestamp(value);
+}
 
 int? _parseUpdateTimestamp(String? value) {
   if (value == null || value.trim().isEmpty) return null;
@@ -49,10 +58,10 @@ List<MangaSummary> sortMangaSummaries(
 
   indexed.sort((a, b) {
     final av = mode == SearchSortMode.newest
-        ? _parseUpdateTimestamp(a.value.updateTime)
+        ? _parseWorkTimestamp(a.value)
         : metric(a.value);
     final bv = mode == SearchSortMode.newest
-        ? _parseUpdateTimestamp(b.value.updateTime)
+        ? _parseWorkTimestamp(b.value)
         : metric(b.value);
     if (av == null && bv == null) return a.key.compareTo(b.key);
     if (av == null) return 1;
@@ -143,6 +152,9 @@ class SearchState extends Equatable {
   /// Current result ordering selection.
   final SearchSortMode sortMode;
 
+  /// Cross-source client-side advanced filters.
+  final SearchFilters filters;
+
   const SearchState({
     this.status = SearchStatus.initial,
     this.results = const [],
@@ -156,6 +168,7 @@ class SearchState extends Equatable {
     this.aiMode = false,
     this.aiInterpretation = '',
     this.sortMode = SearchSortMode.relevance,
+    this.filters = const SearchFilters(),
   });
 
   /// Flattened, de-duplicated results across all source slices, ordered by the
@@ -188,6 +201,7 @@ class SearchState extends Equatable {
     bool? aiMode,
     String? aiInterpretation,
     SearchSortMode? sortMode,
+    SearchFilters? filters,
   }) {
     return SearchState(
       status: status ?? this.status,
@@ -202,6 +216,7 @@ class SearchState extends Equatable {
       aiMode: aiMode ?? this.aiMode,
       aiInterpretation: aiInterpretation ?? this.aiInterpretation,
       sortMode: sortMode ?? this.sortMode,
+      filters: filters ?? this.filters,
     );
   }
 
@@ -219,5 +234,6 @@ class SearchState extends Equatable {
         aiMode,
         aiInterpretation,
         sortMode,
+        filters,
       ];
 }
