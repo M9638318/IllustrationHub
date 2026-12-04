@@ -1,0 +1,214 @@
+import 'package:comic_reader/app/theme/app_theme.dart';
+import 'local_storage.dart';
+
+/// Reading layout mode.
+enum LayoutMode { horizontal, vertical }
+
+/// Reading direction.
+enum ReadingDirection { ltr, rtl }
+
+/// Image scale/fit mode in the reader.
+enum ScaleType { fitScreen, fitWidth, fitHeight, original }
+
+/// Discovery screen layout mode.
+enum DiscoveryViewMode { grid, list }
+
+/// Sentinel used by [AppSettings.copyWith] to distinguish "argument omitted"
+/// from "argument explicitly set to null" for nullable fields (needed so a
+/// caller can clear [AppSettings.downloadDirectory] back to the platform
+/// default). Plain `x ?? this.x` cannot express that: it would silently
+/// ignore an explicit null and keep the previous value.
+const _unset = Object();
+
+/// User-configurable settings data class.
+class AppSettings {
+  final AppThemeMode themeMode;
+  final LayoutMode layoutMode;
+  final ReadingDirection readingDirection;
+  final bool autoPageTurn;
+  final int autoPageTurnInterval; // seconds
+  final Set<String> disabledSources;
+  final bool proxyEnabled;
+  final String proxyAddress; // e.g. "127.0.0.1:2222"
+  final bool adultUnlocked;
+  // --- Reader enhancements (phase 2) ---
+  final bool keepScreenOn; // wakelock; no-op on non-mobile
+  final bool cropBorders; // trim white margins
+  final ScaleType scaleType; // paged image fit
+  final bool splitWidePages; // split landscape pages into two
+  final bool showPageNumber; // show page indicator overlay
+  final bool volumeKeyTurn; // volume keys turn pages (Android only)
+  final bool tapZonesInvert; // invert left/right tap zones
+  final bool showTapZones; // show tap-zone overlay hint
+  final DiscoveryViewMode discoveryViewMode; // grid or list layout
+  /// Keywords matched in result metadata are hidden from search/discovery lists.
+  final List<String> keywordBlacklist;
+  // --- Manga translation feature toggle ---
+  /// 漫画翻译功能总开关。关闭时阅读器顶栏不显示翻译按钮，功能入口对用户隐身。
+  /// 默认关闭：需要下载约 460MB 模型 + 自备 AI API Key。
+  final bool mangaTranslationEnabled;
+  // --- Custom download storage location (macOS/Windows only) ---
+  /// Absolute path to a user-chosen download storage directory. `null`
+  /// means use the platform default (see `ChapterCacheService._cachePath`).
+  final String? downloadDirectory;
+
+  const AppSettings({
+    this.themeMode = AppThemeMode.system,
+    this.layoutMode = LayoutMode.vertical,
+    this.readingDirection = ReadingDirection.ltr,
+    this.autoPageTurn = false,
+    this.autoPageTurnInterval = 5,
+    this.disabledSources = const {},
+    this.proxyEnabled = false,
+    this.proxyAddress = '127.0.0.1:2222',
+    this.adultUnlocked = false,
+    this.keepScreenOn = false,
+    this.cropBorders = false,
+    this.scaleType = ScaleType.fitWidth,
+    this.splitWidePages = false,
+    this.showPageNumber = true,
+    this.volumeKeyTurn = false,
+    this.tapZonesInvert = false,
+    this.showTapZones = false,
+    this.discoveryViewMode = DiscoveryViewMode.grid,
+    this.keywordBlacklist = const [],
+    this.mangaTranslationEnabled = false,
+    this.downloadDirectory,
+  });
+
+  AppSettings copyWith({
+    AppThemeMode? themeMode,
+    LayoutMode? layoutMode,
+    ReadingDirection? readingDirection,
+    bool? autoPageTurn,
+    int? autoPageTurnInterval,
+    Set<String>? disabledSources,
+    bool? proxyEnabled,
+    String? proxyAddress,
+    bool? adultUnlocked,
+    bool? keepScreenOn,
+    bool? cropBorders,
+    ScaleType? scaleType,
+    bool? splitWidePages,
+    bool? showPageNumber,
+    bool? volumeKeyTurn,
+    bool? tapZonesInvert,
+    bool? showTapZones,
+    DiscoveryViewMode? discoveryViewMode,
+    List<String>? keywordBlacklist,
+    bool? mangaTranslationEnabled,
+    Object? downloadDirectory = _unset,
+  }) {
+    return AppSettings(
+      themeMode: themeMode ?? this.themeMode,
+      layoutMode: layoutMode ?? this.layoutMode,
+      readingDirection: readingDirection ?? this.readingDirection,
+      autoPageTurn: autoPageTurn ?? this.autoPageTurn,
+      autoPageTurnInterval: autoPageTurnInterval ?? this.autoPageTurnInterval,
+      disabledSources: disabledSources ?? this.disabledSources,
+      proxyEnabled: proxyEnabled ?? this.proxyEnabled,
+      proxyAddress: proxyAddress ?? this.proxyAddress,
+      adultUnlocked: adultUnlocked ?? this.adultUnlocked,
+      keepScreenOn: keepScreenOn ?? this.keepScreenOn,
+      cropBorders: cropBorders ?? this.cropBorders,
+      scaleType: scaleType ?? this.scaleType,
+      splitWidePages: splitWidePages ?? this.splitWidePages,
+      showPageNumber: showPageNumber ?? this.showPageNumber,
+      volumeKeyTurn: volumeKeyTurn ?? this.volumeKeyTurn,
+      tapZonesInvert: tapZonesInvert ?? this.tapZonesInvert,
+      showTapZones: showTapZones ?? this.showTapZones,
+      discoveryViewMode: discoveryViewMode ?? this.discoveryViewMode,
+      keywordBlacklist: keywordBlacklist ?? this.keywordBlacklist,
+      mangaTranslationEnabled:
+          mangaTranslationEnabled ?? this.mangaTranslationEnabled,
+      downloadDirectory: identical(downloadDirectory, _unset)
+          ? this.downloadDirectory
+          : downloadDirectory as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'themeMode': themeMode.index,
+        'layoutMode': layoutMode.index,
+        'readingDirection': readingDirection.index,
+        'autoPageTurn': autoPageTurn,
+        'autoPageTurnInterval': autoPageTurnInterval,
+        'disabledSources': disabledSources.toList(),
+        'proxyEnabled': proxyEnabled,
+        'proxyAddress': proxyAddress,
+        'adultUnlocked': adultUnlocked,
+        'keepScreenOn': keepScreenOn,
+        'cropBorders': cropBorders,
+        'scaleType': scaleType.index,
+        'splitWidePages': splitWidePages,
+        'showPageNumber': showPageNumber,
+        'volumeKeyTurn': volumeKeyTurn,
+        'tapZonesInvert': tapZonesInvert,
+        'showTapZones': showTapZones,
+        'discoveryViewMode': discoveryViewMode.index,
+        'keywordBlacklist': keywordBlacklist,
+        'mangaTranslationEnabled': mangaTranslationEnabled,
+        'downloadDirectory': downloadDirectory,
+      };
+
+  factory AppSettings.fromJson(Map<String, dynamic> json) {
+    return AppSettings(
+      themeMode: AppThemeMode.values[json['themeMode'] as int? ?? 3],
+      layoutMode: LayoutMode.values[json['layoutMode'] as int? ?? 1],
+      readingDirection:
+          ReadingDirection.values[json['readingDirection'] as int? ?? 0],
+      autoPageTurn: json['autoPageTurn'] as bool? ?? false,
+      autoPageTurnInterval: json['autoPageTurnInterval'] as int? ?? 5,
+      disabledSources: (json['disabledSources'] as List<dynamic>?)
+              ?.map((e) => e as String)
+              .toSet() ??
+          {},
+      proxyEnabled: json['proxyEnabled'] as bool? ?? false,
+      proxyAddress: json['proxyAddress'] as String? ?? '127.0.0.1:2222',
+      adultUnlocked: json['adultUnlocked'] as bool? ?? false,
+      keepScreenOn: json['keepScreenOn'] as bool? ?? false,
+      cropBorders: json['cropBorders'] as bool? ?? false,
+      scaleType: ScaleType.values[json['scaleType'] as int? ?? 1],
+      splitWidePages: json['splitWidePages'] as bool? ?? false,
+      showPageNumber: json['showPageNumber'] as bool? ?? true,
+      volumeKeyTurn: json['volumeKeyTurn'] as bool? ?? false,
+      tapZonesInvert: json['tapZonesInvert'] as bool? ?? false,
+      showTapZones: json['showTapZones'] as bool? ?? false,
+      discoveryViewMode:
+          DiscoveryViewMode.values[json['discoveryViewMode'] as int? ?? 0],
+      keywordBlacklist: (json['keywordBlacklist'] as List<dynamic>?)
+              ?.whereType<String>()
+              .toList() ??
+          const [],
+      mangaTranslationEnabled:
+          json['mangaTranslationEnabled'] as bool? ?? false,
+      downloadDirectory: json['downloadDirectory'] as String?,
+    );
+  }
+}
+
+/// Manages user preferences persistence.
+class SettingsStore {
+  final LocalStorage _storage;
+  static const _key = 'settings';
+
+  AppSettings? _cache;
+
+  SettingsStore({required LocalStorage storage}) : _storage = storage;
+
+  Future<AppSettings> load() async {
+    if (_cache != null) return _cache!;
+    final data = await _storage.read(_key);
+    if (data == null) {
+      _cache = const AppSettings();
+      return _cache!;
+    }
+    _cache = AppSettings.fromJson(data);
+    return _cache!;
+  }
+
+  Future<void> save(AppSettings settings) async {
+    _cache = settings;
+    await _storage.write(_key, settings.toJson());
+  }
+}
