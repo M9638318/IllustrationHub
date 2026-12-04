@@ -107,7 +107,9 @@ class MangaRepositoryImpl implements MangaRepository {
       config, source, () => source.prepareMangaInfoFetch(mangaId),
     );
     var detail = source.parseMangaInfo(response.data, mangaId);
-    if (source is ArtworkAlbumSource && source.handlesArtworkAlbum(mangaId)) {
+    final albumSource =
+        source is ArtworkAlbumSource ? source as ArtworkAlbumSource : null;
+    if (albumSource != null && albumSource.handlesArtworkAlbum(mangaId)) {
       final allImages = <ArtworkImage>[];
       final expectedCount = detail.artworkPostIds.length;
       final pages = expectedCount == 0
@@ -117,7 +119,7 @@ class MangaRepositoryImpl implements MangaRepository {
         if (page > 1) {
           await Future<void>.delayed(Duration(milliseconds: source.batchDelay));
         }
-        final rawConfig = source.prepareArtworkImagesFetch(
+        final rawConfig = albumSource.prepareArtworkImagesFetch(
           mangaId,
           detail,
           page: page,
@@ -126,9 +128,9 @@ class MangaRepositoryImpl implements MangaRepository {
         final imageResponse = await _pipeline.executeWithFallback(
           imageConfig,
           source,
-          () => source.prepareArtworkImagesFetch(mangaId, detail, page: page),
+          () => albumSource.prepareArtworkImagesFetch(mangaId, detail, page: page),
         );
-        allImages.addAll(source.parseArtworkImages(imageResponse.data, detail));
+        allImages.addAll(albumSource.parseArtworkImages(imageResponse.data, detail));
       }
       if (detail.artworkPostIds.isNotEmpty) {
         final order = <String, int>{

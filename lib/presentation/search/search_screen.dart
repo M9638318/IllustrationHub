@@ -278,8 +278,8 @@ class _AdvancedSearchSheetState extends State<_AdvancedSearchSheet> {
   late final TextEditingController _author =
       TextEditingController(text: widget.initial.authorQuery);
   late WorkTypeFilter _workType = widget.initial.workType;
-  DateTime? _from = widget.initial.publishedFrom;
-  DateTime? _to = widget.initial.publishedTo;
+  late DateTime? _from = widget.initial.publishedFrom;
+  late DateTime? _to = widget.initial.publishedTo;
 
   @override
   void dispose() {

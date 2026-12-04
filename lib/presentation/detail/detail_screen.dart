@@ -1088,7 +1088,7 @@ class _AlternativeSourcesListState extends State<_AlternativeSourcesList> {
             const Spacer(),
             TextButton.icon(
               onPressed: () => _manageAssociations(context),
-              icon: const Icon(Icons.edit_link, size: 16),
+              icon: const Icon(Icons.edit_note, size: 16),
               label: const Text('管理关联'),
             ),
           ],
