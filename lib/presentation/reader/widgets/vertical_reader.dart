@@ -36,11 +36,30 @@ class _VerticalReaderState extends State<VerticalReader> {
   /// requests, to avoid re-issuing the same events on every scroll tick.
   int? _lastKnownPage;
 
+  /// Render keys let the vertical reader determine the page from the actual
+  /// laid-out image bounds. Manga pages have wildly different aspect ratios;
+  /// estimating every page as `screenWidth * 1.4` caused page jumps and made
+  /// the progress slider drift away from the visible page.
+  final Map<int, GlobalKey> _pageKeys = {};
+  bool _initialPositionApplied = false;
+  bool _isProgrammaticSeek = false;
+
+  GlobalKey _keyForPage(int index) =>
+      _pageKeys.putIfAbsent(index, GlobalKey.new);
+
   @override
   void initState() {
     super.initState();
     _scrollController = ScrollController();
     _scrollController.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_initialPositionApplied && widget.initialPage > 0) {
+        _initialPositionApplied = true;
+        _seekToPage(widget.initialPage);
+      } else {
+        _initialPositionApplied = true;
+      }
+    });
   }
 
   @override
@@ -50,9 +69,9 @@ class _VerticalReaderState extends State<VerticalReader> {
     super.dispose();
   }
 
-  /// Jump the vertical reader to a page requested by the bottom progress slider.
-  /// The page is aligned around the viewport center; [_onScroll] uses the same
-  /// reference point so the progress indicator can reach the final pages too.
+  /// Jump to a page requested by the bottom progress slider. A rough offset is
+  /// used only to make an unbuilt list item enter the lazy-list cache; after
+  /// layout, ensureVisible aligns the real image bounds with the viewport.
   void _seekToPage(int page) {
     if (widget.images.isEmpty) return;
     if (!_scrollController.hasClients) {
@@ -63,31 +82,96 @@ class _VerticalReaderState extends State<VerticalReader> {
     }
 
     final safePage = page.clamp(0, widget.images.length - 1);
+    _isProgrammaticSeek = true;
     final estimatedImageHeight = MediaQuery.of(context).size.width * 1.4;
-    final viewportHeight = _scrollController.position.viewportDimension;
-    final targetOffset = (
-      safePage * estimatedImageHeight +
-      estimatedImageHeight / 2 -
-      viewportHeight / 2
-    ).clamp(0.0, _scrollController.position.maxScrollExtent).toDouble();
+    final roughOffset = (safePage * estimatedImageHeight)
+        .clamp(0.0, _scrollController.position.maxScrollExtent)
+        .toDouble();
+    _scrollController.jumpTo(roughOffset);
 
-    // Match the horizontal reader's immediate PageController.jumpToPage
-    // behavior; animating every Slider.onChanged event makes thumb dragging
-    // feel delayed and can leave the reader behind the selected page.
-    _scrollController.jumpTo(targetOffset);
+    _alignPageAfterLayout(safePage);
+  }
+
+  void _alignPageAfterLayout(int page, [int attempt = 0]) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final targetContext = _keyForPage(page).currentContext;
+      if (targetContext != null) {
+        Scrollable.ensureVisible(
+          targetContext,
+          alignment: 0.5,
+          duration: Duration.zero,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
+        );
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _isProgrammaticSeek = false;
+          _onScroll();
+        });
+      } else if (attempt < 6 && _scrollController.hasClients) {
+        // The rough offset may land outside the lazy list's cache extent when
+        // pages have unusual aspect ratios. Estimate the remaining distance
+        // from the closest currently-mounted page, then retry after layout.
+        int? nearestIndex;
+        for (final entry in _pageKeys.entries) {
+          if (entry.value.currentContext?.findRenderObject() is RenderBox) {
+            if (nearestIndex == null ||
+                (entry.key - page).abs() < (nearestIndex - page).abs()) {
+              nearestIndex = entry.key;
+            }
+          }
+        }
+        if (nearestIndex != null) {
+          final estimatedHeight = MediaQuery.of(context).size.width * 1.4;
+          final correctedOffset = (_scrollController.offset +
+                  (page - nearestIndex) * estimatedHeight)
+              .clamp(0.0, _scrollController.position.maxScrollExtent)
+              .toDouble();
+          _scrollController.jumpTo(correctedOffset);
+        }
+        _alignPageAfterLayout(page, attempt + 1);
+      } else {
+        _isProgrammaticSeek = false;
+        _onScroll();
+      }
+    });
+  }
+
+  /// Finds the page whose *actual rendered image rectangle* is closest to the
+  /// viewport centre. This avoids deriving page numbers from a fixed guessed
+  /// image height, which is incorrect for tall strips, wide pages and mixed
+  /// aspect-ratio chapters. Only currently mounted list children have render
+  /// objects, so off-screen pages do not add layout work.
+  int? _visiblePageAtViewportCenter() {
+    if (!_scrollController.hasClients || widget.images.isEmpty) return null;
+    final position = _scrollController.position;
+    final viewportObject = position.context.storageContext.findRenderObject();
+    if (viewportObject is! RenderBox || !viewportObject.hasSize) return null;
+    final viewportCenter = viewportObject.localToGlobal(
+      Offset(0, position.viewportDimension / 2),
+    ).dy;
+
+    int? closestPage;
+    double closestDistance = double.infinity;
+    for (final entry in _pageKeys.entries) {
+      final renderObject = entry.value.currentContext?.findRenderObject();
+      if (renderObject is! RenderBox || !renderObject.hasSize) continue;
+      final top = renderObject.localToGlobal(Offset.zero).dy;
+      final center = top + renderObject.size.height / 2;
+      final distance = (center - viewportCenter).abs();
+      if (distance < closestDistance) {
+        closestDistance = distance;
+        closestPage = entry.key;
+      }
+    }
+    return closestPage?.clamp(0, widget.images.length - 1);
   }
 
   void _onScroll() {
-    if (_scrollController.hasClients && widget.images.isNotEmpty) {
-      final viewportHeight = _scrollController.position.viewportDimension;
-      final scrollOffset = _scrollController.offset;
-      final screenWidth = MediaQuery.of(context).size.width;
-      final estimatedImageHeight = screenWidth * 1.4;
-      // Treat the page around the viewport center as the current page. This
-      // makes every page, including the final one, reachable by the slider.
-      final estimatedPage =
-          ((scrollOffset + viewportHeight / 2) / estimatedImageHeight).floor();
-      final page = estimatedPage.clamp(0, widget.images.length - 1);
+    if (!_scrollController.hasClients || widget.images.isEmpty) return;
+
+    final page = _visiblePageAtViewportCenter();
+    if (page != null && !_isProgrammaticSeek) {
       final bloc = context.read<ReaderBloc>();
       final pageChanged = page != _lastKnownPage;
       if (pageChanged) {
@@ -95,28 +179,21 @@ class _VerticalReaderState extends State<VerticalReader> {
         _lastKnownPage = page;
       }
       _prefetchWindow(page);
-      // Request translation for the page currently scrolled into view; `page`
-      // is a scroll-offset heuristic, so this only re-fires when it changes.
       if (pageChanged && bloc.state.translationEnabled) {
         bloc.add(TranslatePageRequested(pageIndex: page));
       }
+    }
 
-      final maxScroll = _scrollController.position.maxScrollExtent;
-      if (scrollOffset >= maxScroll - viewportHeight * 0.5) {
-        // Guard against a false "end of chapter" while the current chapter
-        // is still progressively streaming in (e.g. HanabiManga, whose
-        // per-page decrypt is slow enough that a fast reader can genuinely
-        // catch up to the currently-loaded prefix well before the chapter
-        // is fully resolved). `maxScrollExtent` only reflects the images
-        // loaded *so far*, so without this guard, catching up to that
-        // temporary boundary was mistaken for reaching the real end of the
-        // chapter, prematurely firing AppendNextChapter and visibly
-        // disrupting the current read (observed as a jump back to page 1).
-        if (!bloc.state.isProgressiveLoading &&
-            !bloc.state.isAppendingNext &&
-            bloc.state.canAppendNext) {
-          bloc.add(const AppendNextChapter());
-        }
+    final viewportHeight = _scrollController.position.viewportDimension;
+    final maxScroll = _scrollController.position.maxScrollExtent;
+    if (_scrollController.offset >= maxScroll - viewportHeight * 0.5) {
+      final bloc = context.read<ReaderBloc>();
+      // maxScrollExtent can temporarily describe only the currently resolved
+      // prefix while progressive image URLs are still streaming in.
+      if (!bloc.state.isProgressiveLoading &&
+          !bloc.state.isAppendingNext &&
+          bloc.state.canAppendNext) {
+        bloc.add(const AppendNextChapter());
       }
     }
   }
@@ -231,51 +308,54 @@ class _VerticalReaderState extends State<VerticalReader> {
                   }
                   final info =
                       state.pageTranslations[index] ?? PageTranslationInfo.idle;
-                  return SizedBox(
-                    width: double.infinity,
-                    child: Stack(
-                      children: [
-                        MangaImage(
-                          image: widget.images[index],
-                          fit: BoxFit.fitWidth,
-                          disableGesture: true,
-                          sourceId: state.sourceId,
-                          mangaId: state.mangaId,
-                          chapterId: state.chapterId,
-                          imageIndex: index,
-                        ),
-                        if (info.status == PageTranslationStatus.done &&
-                            info.translation != null &&
-                            info.imageSize != null)
-                          Positioned.fill(
-                            child: IgnorePointer(
-                              child: CustomPaint(
-                                painter: ReaderTranslationOverlayPainter(
-                                  imageSize: info.imageSize!,
-                                  regions: info.translation!.regions,
+                  return KeyedSubtree(
+                    key: _keyForPage(index),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Stack(
+                        children: [
+                          MangaImage(
+                            image: widget.images[index],
+                            fit: BoxFit.fitWidth,
+                            disableGesture: true,
+                            sourceId: state.sourceId,
+                            mangaId: state.mangaId,
+                            chapterId: state.chapterId,
+                            imageIndex: index,
+                          ),
+                          if (info.status == PageTranslationStatus.done &&
+                              info.translation != null &&
+                              info.imageSize != null)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: CustomPaint(
+                                  painter: ReaderTranslationOverlayPainter(
+                                    imageSize: info.imageSize!,
+                                    regions: info.translation!.regions,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        if (info.status == PageTranslationStatus.loading)
-                          const Positioned(
-                            top: 8,
-                            right: 8,
-                            child: TranslationBadge.loading(),
-                          ),
-                        if (info.status == PageTranslationStatus.error)
-                          Positioned(
-                            top: 8,
-                            right: 8,
-                            child: TranslationBadge.error(
-                              onTap: () => _showTranslationError(
-                                context,
-                                index,
-                                info.errorMessage,
+                          if (info.status == PageTranslationStatus.loading)
+                            const Positioned(
+                              top: 8,
+                              right: 8,
+                              child: TranslationBadge.loading(),
+                            ),
+                          if (info.status == PageTranslationStatus.error)
+                            Positioned(
+                              top: 8,
+                              right: 8,
+                              child: TranslationBadge.error(
+                                onTap: () => _showTranslationError(
+                                  context,
+                                  index,
+                                  info.errorMessage,
+                                ),
                               ),
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   );
                 },

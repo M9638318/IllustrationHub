@@ -140,7 +140,7 @@ class _TopBar extends StatelessWidget {
   }
 }
 
-class _BottomBar extends StatelessWidget {
+class _BottomBar extends StatefulWidget {
   final int currentPage;
   final int totalPages;
   final bool hasPrevious;
@@ -156,8 +156,34 @@ class _BottomBar extends StatelessWidget {
   });
 
   @override
+  State<_BottomBar> createState() => _BottomBarState();
+}
+
+class _BottomBarState extends State<_BottomBar> {
+  double? _dragValue;
+  bool _isDragging = false;
+
+  @override
+  void didUpdateWidget(covariant _BottomBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_isDragging && oldWidget.currentPage != widget.currentPage) {
+      _dragValue = null;
+    }
+    if (oldWidget.totalPages != widget.totalPages && _dragValue != null) {
+      if (widget.totalPages > 0) {
+        _dragValue = _dragValue!.clamp(0, widget.totalPages - 1).toDouble();
+      } else {
+        _dragValue = null;
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final bloc = context.read<ReaderBloc>();
+    final sliderValue = (_dragValue ?? widget.currentPage)
+        .clamp(0, widget.totalPages > 0 ? widget.totalPages - 1 : 0)
+        .toDouble();
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
@@ -175,18 +201,16 @@ class _BottomBar extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Page indicator + layout toggle
           Row(
             children: [
               Text(
-                '${currentPage + 1} / $totalPages',
+                '${widget.currentPage + 1} / ${widget.totalPages}',
                 style: const TextStyle(color: Colors.white70, fontSize: 13),
               ),
               const Spacer(),
-              // Layout toggle button
               IconButton(
                 icon: Icon(
-                  layoutMode == LayoutMode.horizontal
+                  widget.layoutMode == LayoutMode.horizontal
                       ? Icons.view_day_outlined
                       : Icons.view_carousel_outlined,
                   color: Colors.white,
@@ -195,18 +219,19 @@ class _BottomBar extends StatelessWidget {
                 onPressed: () {
                   bloc.add(
                     ChangeLayoutMode(
-                      layoutMode == LayoutMode.horizontal
+                      widget.layoutMode == LayoutMode.horizontal
                           ? LayoutMode.vertical
                           : LayoutMode.horizontal,
                     ),
                   );
                 },
-                tooltip: layoutMode == LayoutMode.horizontal ? '切换竖向' : '切换横向',
+                tooltip: widget.layoutMode == LayoutMode.horizontal
+                    ? '切换竖向'
+                    : '切换横向',
               ),
             ],
           ),
-          // Page slider
-          if (totalPages > 1)
+          if (widget.totalPages > 1)
             SliderTheme(
               data: SliderTheme.of(context).copyWith(
                 trackHeight: 2,
@@ -217,27 +242,30 @@ class _BottomBar extends StatelessWidget {
                 thumbColor: Colors.white,
               ),
               child: Slider(
-                // Clamp against progressive image-count updates so a late
-                // chapter stream cannot leave Slider.value outside its range.
-                value: currentPage.clamp(0, totalPages - 1).toDouble(),
+                value: sliderValue,
                 min: 0,
-                max: (totalPages - 1).toDouble(),
-                onChanged: (value) {
-                  bloc.add(SeekToPage(value.round()));
-                },
+                max: (widget.totalPages - 1).toDouble(),
+                // Slider feedback stays local while dragging. Only the final
+                // selected page is sent to the reader, avoiding a seek/jump
+                // for every pointer update.
+                onChanged: (value) => setState(() {
+                  _isDragging = true;
+                  _dragValue = value;
+                }),
                 onChangeEnd: (value) {
-                  // Commit the final thumb position as well as intermediate
-                  // drag updates, so the last frame is never left behind.
+                  setState(() {
+                    _isDragging = false;
+                    _dragValue = value;
+                  });
                   bloc.add(SeekToPage(value.round()));
                 },
               ),
             ),
-          // Chapter navigation
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               TextButton.icon(
-                onPressed: hasPrevious
+                onPressed: widget.hasPrevious
                     ? () => bloc.add(const LoadPreviousChapter())
                     : null,
                 icon: const Icon(Icons.skip_previous, size: 18),
@@ -245,7 +273,7 @@ class _BottomBar extends StatelessWidget {
                 style: TextButton.styleFrom(foregroundColor: Colors.white),
               ),
               TextButton.icon(
-                onPressed: hasNext
+                onPressed: widget.hasNext
                     ? () => bloc.add(const LoadNextChapter())
                     : null,
                 icon: const Icon(Icons.skip_next, size: 18),
