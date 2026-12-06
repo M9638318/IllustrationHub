@@ -97,6 +97,39 @@ class _MangaImageNetworkViewState extends State<MangaImageNetworkView> {
     );
   }
 
+  Widget _loadPlaceholder(BuildContext context, {required bool failed}) {
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (failed)
+          const Icon(Icons.broken_image_outlined, size: 48, color: Colors.white54)
+        else
+          const CircularProgressIndicator(strokeWidth: 2, color: Colors.white70),
+        const SizedBox(height: 8),
+        Text(
+          failed ? '点击重试' : '加载中...',
+          style: const TextStyle(color: Colors.white54, fontSize: 12),
+        ),
+      ],
+    );
+    if (!widget.disableGesture) return Center(child: content);
+
+    // A stable temporary extent prevents a loading cell from being only a
+    // spinner-height widget and then suddenly expanding into a full page.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.of(context).size.width;
+        return SizedBox(
+          width: double.infinity,
+          height: (width * 1.4).clamp(180.0, 1800.0).toDouble(),
+          child: Center(child: content),
+        );
+      },
+    );
+  }
+
   /// Calculate segment count for JMC unscrambling. Delegates to the pure
   /// [calculateJmcSegments] function (jmc_unscramble.dart), supplying the
   /// widget-bound inputs it needs.
@@ -116,34 +149,13 @@ class _MangaImageNetworkViewState extends State<MangaImageNetworkView> {
       future: _future,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                CircularProgressIndicator(strokeWidth: 2, color: Colors.white70),
-                SizedBox(height: 8),
-                Text(
-                  '加载中...',
-                  style: TextStyle(color: Colors.white54, fontSize: 12),
-                ),
-              ],
-            ),
-          );
+          return _loadPlaceholder(context, failed: false);
         }
         if (snapshot.hasError || !snapshot.hasData) {
           debugPrint('[MangaImage] FAILED: ${widget.image.url} - ${snapshot.error}');
           return GestureDetector(
             onTap: () => setState(_startLoad),
-            child: const Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.broken_image_outlined, size: 48, color: Colors.white54),
-                  SizedBox(height: 8),
-                  Text('点击重试', style: TextStyle(color: Colors.white54)),
-                ],
-              ),
-            ),
+            child: _loadPlaceholder(context, failed: true),
           );
         }
 

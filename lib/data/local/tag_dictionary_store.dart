@@ -10,6 +10,44 @@ import 'local_storage.dart';
 
 enum TagDictionaryKind { pixiv, danbooru }
 
+/// A lightweight tag result read directly from the local SQLite dictionary.
+class TagSuggestion {
+  final String canonical;
+  final String nativeTag;
+  final String? english;
+  final String category;
+  final List<String> categories;
+  final int? count;
+  final TagDictionaryKind source;
+
+  const TagSuggestion({
+    required this.canonical,
+    required this.nativeTag,
+    required this.source,
+    this.english,
+    this.category = 'other',
+    this.categories = const [],
+    this.count,
+  });
+
+  String get categoryLabel {
+    String label(String value) => switch (value) {
+          'general' => '一般',
+          'artist' => '画师',
+          'copyright' => '作品',
+          'character' => '角色',
+          'meta' => '元数据',
+          'tool' => '工具',
+          'design' => '设计',
+          'location' => '地点',
+          'medium' => '媒介',
+          _ => '其他',
+        };
+    final values = categories.isEmpty ? [category] : categories;
+    return values.map(label).toSet().join(' / ');
+  }
+}
+
 class TagDictionaryDescriptor {
   final TagDictionaryKind kind;
   final String displayName;
@@ -270,6 +308,176 @@ class TagDictionaryStore extends ChangeNotifier {
     _rowCounts.remove(kind);
     TagNormalizer.clearDatabaseAliases();
     notifyListeners();
+  }
+
+
+  /// Search a small, ranked window of local tags. Queries can be Chinese,
+  /// English, Japanese or native underscore tags. No full dictionary is loaded.
+  Future<List<TagSuggestion>> suggestTags(
+    String query, {
+    String category = 'all',
+    int limit = 16,
+  }) async {
+    await init();
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    final found = <String, TagSuggestion>{};
+
+    // User aliases remain useful before the large offline databases are installed.
+    for (final entry in _aliases.entries) {
+      if (entry.key.toLowerCase().contains(q.toLowerCase()) ||
+          entry.value.toLowerCase().contains(q.toLowerCase())) {
+        final item = TagSuggestion(
+          canonical: entry.value,
+          nativeTag: entry.key,
+          source: TagDictionaryKind.pixiv,
+        );
+        found.putIfAbsent('${item.canonical}|${item.nativeTag}', () => item);
+      }
+    }
+
+    if (isDatabaseSupported) {
+      for (final kind in [TagDictionaryKind.pixiv, TagDictionaryKind.danbooru]) {
+        final db = _databases[kind];
+        if (db == null) continue;
+        final table = _tableNames[kind]!;
+        final columns = _columns[kind]!;
+        final searchable = <String>['name', 'cn_name'];
+        if (columns.contains('en_name')) searchable.add('en_name');
+        final where = searchable.map((c) => '"$c" LIKE ?').join(' OR ');
+        final args = List<String>.filled(searchable.length, '$q%');
+        final rows = await db.rawQuery(
+          'SELECT name, cn_name${columns.contains('en_name') ? ', en_name' : ''}'
+          '${columns.contains('categories') ? ', categories' : columns.contains('category') ? ', category' : ''}'
+          '${columns.contains('posts') ? ', posts' : columns.contains('post_count') ? ', post_count' : ''} '
+          'FROM "$table" WHERE ($where) LIMIT ?',
+          [...args, (limit * 3).clamp(12, 60)],
+        );
+        for (final row in rows) {
+          final native = (row['name']?.toString() ?? '').trim();
+          final cn = (row['cn_name']?.toString() ?? '').trim();
+          if (native.isEmpty) continue;
+          final rawCategory =
+              (row['categories'] ?? row['category'])?.toString() ?? '';
+          final cats = _normalizeCategories(rawCategory, kind);
+          final cat = cats.isEmpty ? 'other' : cats.first;
+          if (category != 'all' && !cats.contains(category)) continue;
+          final english = row['en_name']?.toString();
+          final countValue = row['posts'] ?? row['post_count'];
+          final suggestion = TagSuggestion(
+            canonical: cn.isEmpty ? native : cn,
+            nativeTag: native,
+            english: english,
+            category: cat,
+            categories: cats,
+            count: countValue is num ? countValue.toInt() : int.tryParse('$countValue'),
+            source: kind,
+          );
+          final key = '${suggestion.canonical}|${suggestion.nativeTag}';
+          found.putIfAbsent(key, () => suggestion);
+        }
+      }
+    }
+
+    final result = found.values
+        .where((item) => category == 'all' ||
+            item.category == category || item.categories.contains(category))
+        .toList();
+    result.sort((a, b) {
+      final aExact = a.canonical == q || a.nativeTag == q || a.english == q;
+      final bExact = b.canonical == q || b.nativeTag == q || b.english == q;
+      if (aExact != bExact) return aExact ? -1 : 1;
+      return (b.count ?? 0).compareTo(a.count ?? 0);
+    });
+    return result.take(limit).toList(growable: false);
+  }
+
+  /// Translate exact Chinese/native tag tokens into the native vocabulary of
+  /// a source. Unknown free-text terms are preserved unchanged.
+  Future<String> translateQueryForSource(String query, String sourceId) async {
+    await init();
+    final kind = switch (sourceId) {
+      'pixiv' => TagDictionaryKind.pixiv,
+      'danbooru' => TagDictionaryKind.danbooru,
+      _ => null,
+    };
+    if (kind == null || query.trim().isEmpty) return query;
+    final db = _databases[kind];
+    if (db == null) return query;
+    final table = _tableNames[kind]!;
+    final columns = _columns[kind]!;
+    final output = <String>[];
+    final separators = RegExp(r'[,，、;；\n]+');
+    var cursor = 0;
+    Future<String?> lookupNative(String value) async {
+      final keyColumns = <String>['cn_name', 'name'];
+      if (columns.contains('en_name')) keyColumns.add('en_name');
+      final where = keyColumns.map((c) => '"$c" = ? COLLATE NOCASE').join(' OR ');
+      final rows = await db.rawQuery(
+        'SELECT name FROM "$table" WHERE $where LIMIT 1',
+        List<String>.filled(keyColumns.length, value),
+      );
+      final native = rows.isEmpty ? null : rows.first['name']?.toString();
+      return native == null || native.isEmpty ? null : native;
+    }
+
+    Future<String> translateToken(String raw) async {
+      final value = raw.trim();
+      if (value.isEmpty) return raw;
+      final exact = await lookupNative(value);
+      if (exact != null) return exact;
+      // When a query contains multiple space-separated tags, translate each
+      // independently. An English multi-word tag is tried as a whole first.
+      if (value.contains(RegExp(r'\s'))) {
+        final words = value.split(RegExp(r'\s+'));
+        final mapped = <String>[];
+        for (final word in words) {
+          mapped.add(await lookupNative(word) ?? word);
+        }
+        return mapped.join(' ');
+      }
+      return raw;
+    }
+
+    for (final match in separators.allMatches(query)) {
+      final token = query.substring(cursor, match.start);
+      if (token.trim().isNotEmpty) output.add(await translateToken(token));
+      cursor = match.end;
+    }
+    final tail = query.substring(cursor);
+    if (tail.trim().isNotEmpty) output.add(await translateToken(tail));
+    // Pixiv and Danbooru both accept space-separated tag expressions.
+    return output.join(' ');
+  }
+
+  List<String> _normalizeCategories(String raw, TagDictionaryKind kind) {
+    final value = raw.trim().toLowerCase();
+    if (value.isEmpty) return const ['other'];
+    if (kind == TagDictionaryKind.pixiv) {
+      final parts = value.split(',');
+      final mapped = <String>[];
+      for (final part in parts) {
+        final category = part.trim();
+        if (category.contains('general')) {
+          mapped.add('general');
+        } else if (category.contains('character')) {
+          mapped.add('character');
+        } else if (category.contains('design')) {
+          mapped.add('design');
+        } else if (category.contains('artist')) {
+          mapped.add('artist');
+        } else {
+          mapped.add('other');
+        }
+      }
+      return mapped.toSet().toList(growable: false);
+    }
+    if (value.contains('artist') || value == '1') return const ['artist'];
+    if (value.contains('copyright') || value == '3') return const ['copyright'];
+    if (value.contains('character') || value == '4') return const ['character'];
+    if (value.contains('meta') || value == '5') return const ['meta'];
+    if (value.contains('general') || value == '0') return const ['general'];
+    return const ['other'];
   }
 
   /// Resolve only tags present in the current result page. This avoids loading

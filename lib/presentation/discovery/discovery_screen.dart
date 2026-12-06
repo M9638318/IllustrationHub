@@ -129,14 +129,16 @@ class _DiscoveryView extends StatelessWidget {
                   padding: EdgeInsets.only(right: 4),
                   child: Icon(Icons.vpn_lock, color: Colors.blue, size: 18),
                 ),
-              if (sources[i].requiresLogin && !sources[i].isAuthenticated)
+              if (sources[i].hasCookie)
+                const Icon(Icons.key, color: Colors.teal, size: 18)
+              else if (sources[i].requiresLogin && !sources[i].isAuthenticated)
                 const Icon(Icons.login, color: Colors.orange, size: 18),
             ],
           ),
           onTap: () async {
             Navigator.pop(ctx);
             // If source requires login and is not authenticated, try auto-login
-            if (sources[i].requiresLogin && !sources[i].isAuthenticated) {
+            if (sources[i].requiresLogin && !sources[i].isAuthenticated && !sources[i].hasCookie) {
               final result = await tryAutoLogin(sources[i]);
               if (!result) {
                 // Auto-login failed, show manual dialog

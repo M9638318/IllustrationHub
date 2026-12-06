@@ -46,6 +46,15 @@ void main() {
     expect(TagNormalizer.normalize('white_hair'), '用户自定义白发');
   });
 
+  test('custom aliases are available in autocomplete without SQLite dictionaries', () async {
+    await store.init();
+    await store.setAlias('white_hair', '白发');
+    final suggestions = await store.suggestTags('white');
+    expect(suggestions, isNotEmpty);
+    expect(suggestions.first.canonical, '白发');
+    expect(suggestions.first.nativeTag, 'white_hair');
+  });
+
   test('removes only the selected custom alias', () async {
     await store.init();
     await store.setAlias('custom_a', '统一A');

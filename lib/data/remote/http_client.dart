@@ -22,8 +22,54 @@ class HttpClient {
     _dio.options.sendTimeout = const Duration(seconds: 15);
   }
 
-  /// Execute a request based on FetchConfig
+  /// Execute a request with bounded retries for transient GET failures.
+  /// Authentication failures and non-idempotent POSTs are never retried.
   Future<Response> execute(FetchConfig config) async {
+    final retryableMethod = config.method == HttpMethod.get;
+    const delays = [
+      Duration(milliseconds: 350),
+      Duration(milliseconds: 900),
+    ];
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await _executeOnce(config);
+      } on DioException catch (error) {
+        if (!retryableMethod || attempt >= delays.length || !_isTransient(error)) {
+          rethrow;
+        }
+        await Future<void>.delayed(_retryDelay(error, attempt, delays));
+      }
+    }
+  }
+
+  Duration _retryDelay(
+    DioException error,
+    int attempt,
+    List<Duration> defaults,
+  ) {
+    if (error.response?.statusCode == 429) {
+      final retryAfter = error.response?.headers.value('retry-after');
+      final seconds = int.tryParse(retryAfter ?? '');
+      if (seconds != null) {
+        return Duration(seconds: seconds.clamp(1, 10).toInt());
+      }
+      return Duration(seconds: 2 + attempt * 2);
+    }
+    return defaults[attempt];
+  }
+
+  bool _isTransient(DioException error) {
+    final status = error.response?.statusCode;
+    if (status == 401 || status == 403) return false;
+    if (status == 429) return true;
+    if (status != null) return status >= 500;
+    return error.type == DioExceptionType.connectionTimeout ||
+        error.type == DioExceptionType.receiveTimeout ||
+        error.type == DioExceptionType.sendTimeout ||
+        error.type == DioExceptionType.connectionError;
+  }
+
+  Future<Response> _executeOnce(FetchConfig config) async {
     // Route through the WebView engine when the source requires it (e.g.
     // Cloudflare JA3-bound protection) and the platform supports it.
     if (_shouldUseWebView(config)) {

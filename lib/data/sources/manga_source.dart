@@ -142,6 +142,12 @@ abstract class MangaSource {
     }
   }
 
+  /// Remove only the manually supplied browser cookie without clearing
+  /// unrelated access tokens or user-agent metadata.
+  void clearCookie() {
+    _extraHeaders.remove('Cookie');
+  }
+
   /// Clear stored auth/extra headers
   void clearExtraData() {
     _extraHeaders.clear();
@@ -149,6 +155,11 @@ abstract class MangaSource {
 
   /// Whether this source requires login (email/password) instead of WebView.
   bool get requiresLogin => false;
+
+  /// Whether a manually supplied browser cookie is available. This is not
+  /// proof that the cookie is still valid; it only avoids repeatedly blocking
+  /// the user before a source request can test the session.
+  bool get hasCookie => (_extraHeaders['Cookie'] ?? '').isNotEmpty;
 
   /// Whether this source currently has valid auth data.
   bool get isAuthenticated => false;

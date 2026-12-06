@@ -291,17 +291,23 @@ class ReaderBloc extends Bloc<ReaderEvent, ReaderState> {
   }
 
   void _onPageChanged(PageChanged event, Emitter<ReaderState> emit) {
+    if (state.images.isEmpty) return;
+    // Geometry callbacks can arrive during a progressive list relayout. Never
+    // allow a stale/out-of-range render index to move the reader to the last
+    // page (or beyond it).
+    final safePage = event.page.clamp(0, state.images.length - 1).toInt();
+
     // Find which chapter this page belongs to based on boundaries
     String chapterId = state.chapterId;
     String? chapterTitle = state.chapterTitle;
     int chapterIndex = state.currentChapterIndex;
-    int pageInChapter = event.page;
+    int pageInChapter = safePage;
 
     for (int i = state.chapterBoundaries.length - 1; i >= 0; i--) {
-      if (event.page >= state.chapterBoundaries[i].startIndex) {
+      if (safePage >= state.chapterBoundaries[i].startIndex) {
         chapterId = state.chapterBoundaries[i].chapterId;
         chapterTitle = state.chapterBoundaries[i].chapterTitle;
-        pageInChapter = event.page - state.chapterBoundaries[i].startIndex;
+        pageInChapter = safePage - state.chapterBoundaries[i].startIndex;
         // Resolve chapter index from boundary's chapterId
         final idx = state.chapterList.indexWhere((c) => c.id == chapterId);
         if (idx >= 0) chapterIndex = idx;
@@ -309,25 +315,31 @@ class ReaderBloc extends Bloc<ReaderEvent, ReaderState> {
       }
     }
 
-    emit(state.copyWith(
-      currentPage: event.page,
-      chapterId: chapterId,
-      chapterTitle: chapterTitle,
-      currentChapterIndex: chapterIndex,
-    ));
+    final pageStateChanged = safePage != state.currentPage ||
+        chapterId != state.chapterId ||
+        chapterTitle != state.chapterTitle ||
+        chapterIndex != state.currentChapterIndex;
+    if (pageStateChanged) {
+      emit(state.copyWith(
+        currentPage: safePage,
+        chapterId: chapterId,
+        chapterTitle: chapterTitle,
+        currentChapterIndex: chapterIndex,
+      ));
 
-    // Save reading progress
-    if (state.sourceId.isNotEmpty && state.mangaId.isNotEmpty) {
-      _historyStore.saveProgress(
-        state.sourceId, state.mangaId, chapterId, pageInChapter,
-      );
+      // Save reading progress
+      if (state.sourceId.isNotEmpty && state.mangaId.isNotEmpty) {
+        _historyStore.saveProgress(
+          state.sourceId, state.mangaId, chapterId, pageInChapter,
+        );
+      }
     }
 
     // Kick off a background prefetch of the next chapter's images once the
     // reader is near the end of the currently loaded images, so they're
     // already cached by the time the user actually gets there.
     if (state.images.isNotEmpty &&
-        event.page >= state.images.length - 2 &&
+        safePage >= state.images.length - 2 &&
         state.canAppendNext) {
       add(const PrefetchNextChapter());
     }
@@ -470,11 +482,13 @@ class ReaderBloc extends Bloc<ReaderEvent, ReaderState> {
   }
 
   void _onSeekToPage(SeekToPage event, Emitter<ReaderState> emit) {
-    emit(state.copyWith(currentPage: event.page, seekPage: event.page));
+    if (state.images.isEmpty) return;
+    final safePage = event.page.clamp(0, state.images.length - 1).toInt();
+    emit(state.copyWith(currentPage: safePage, seekPage: safePage));
     // Save progress
     if (state.sourceId.isNotEmpty && state.mangaId.isNotEmpty && state.chapterId.isNotEmpty) {
       _historyStore.saveProgress(
-        state.sourceId, state.mangaId, state.chapterId, event.page,
+        state.sourceId, state.mangaId, state.chapterId, safePage,
       );
     }
   }

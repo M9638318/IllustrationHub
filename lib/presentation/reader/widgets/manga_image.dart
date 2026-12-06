@@ -179,11 +179,28 @@ class _MangaImageState extends State<MangaImage> {
     );
   }
 
+  /// Keep vertical-reader loading/error cells at a predictable temporary
+  /// height. A 40-60px spinner that later expands into a full manga page can
+  /// collapse the estimated scroll extent and move the visible content even
+  /// though the user did not scroll. The reader's anchor compensation handles
+  /// the eventual real image dimensions; this placeholder prevents the most
+  /// extreme initial shrink/expand behaviour.
+  Widget _placeholder(BuildContext context, Widget child) {
+    if (!widget.disableGesture) return Center(child: child);
+    final width = MediaQuery.of(context).size.width;
+    return SizedBox(
+      width: double.infinity,
+      height: (width * 1.4).clamp(180.0, 1800.0).toDouble(),
+      child: Center(child: child),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_checkedCache) {
-      return const Center(
-        child: CircularProgressIndicator(strokeWidth: 2),
+      return _placeholder(
+        context,
+        const CircularProgressIndicator(strokeWidth: 2),
       );
     }
 
@@ -241,7 +258,10 @@ class _MangaImageState extends State<MangaImage> {
         // 会被本方法末尾的 catch 渲染成「数据错误: ...」，与下面这条专用提示
         // 文案不同。保留预检才能做到零行为变化。
         if (!uri.contains(',')) {
-          return const Center(child: Text('Invalid data URI'));
+          return _placeholder(
+            context,
+            const Text('Invalid data URI', style: TextStyle(color: Colors.white54)),
+          );
         }
         bytes = decodeDataUri(uri);
         _dataUriBytes = bytes;
@@ -266,8 +286,9 @@ class _MangaImageState extends State<MangaImage> {
       return Image.memory(
         bytes,
         fit: widget.fit,
-        errorBuilder: (_, error, __) => const Center(
-          child: Column(
+        errorBuilder: (_, error, __) => _placeholder(
+          context,
+          const Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(Icons.broken_image_outlined, size: 48, color: Colors.white54),
@@ -278,8 +299,9 @@ class _MangaImageState extends State<MangaImage> {
         ),
       );
     } catch (e) {
-      return Center(
-        child: Column(
+      return _placeholder(
+        context,
+        Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const Icon(Icons.error_outline, size: 48, color: Colors.white54),
@@ -294,8 +316,10 @@ class _MangaImageState extends State<MangaImage> {
   Widget _buildImageContent() {
     // Placeholder for images not yet resolved (progressive loading)
     if (widget.image.url.isEmpty) {
-      return const Center(
-        child: Column(
+      return _placeholder(
+        context,
+        const Column(
+          mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             CircularProgressIndicator(strokeWidth: 2),
@@ -319,6 +343,7 @@ class _MangaImageState extends State<MangaImage> {
       return buildFileImage(
         path: _localPath!,
         fit: widget.fit,
+        reserveVerticalSpace: widget.disableGesture,
         onFailed: () {
           WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) {
@@ -355,6 +380,7 @@ class _MangaImageState extends State<MangaImage> {
       return buildFileImage(
         path: filePathFromUri(widget.image.url),
         fit: widget.fit,
+        reserveVerticalSpace: widget.disableGesture,
         // Nothing to retry with: the decrypted page only exists on disk (the
         // original CDN bytes are still scrambled and the wasm ticket is
         // single-use), so let buildFileImage show its own error state.

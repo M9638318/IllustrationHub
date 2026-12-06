@@ -91,6 +91,17 @@ class SearchCubit extends Cubit<SearchState> {
     }
   }
 
+  Future<String> _queryForSource(String keyword, String sourceId) async {
+    final dictionary = _tagDictionaryStore;
+    if (dictionary == null) return keyword;
+    try {
+      return await dictionary.translateQueryForSource(keyword, sourceId);
+    } catch (e) {
+      debugPrint('[search] 标签词典映射失败 source=$sourceId: $e');
+      return keyword;
+    }
+  }
+
   Future<List<MangaSummary>> _applyResultFilters(
       List<MangaSummary> results) async {
     final notBlacklisted = await _applyKeywordBlacklist(results);
@@ -199,7 +210,8 @@ class SearchCubit extends Cubit<SearchState> {
       hasMore: true,
     ));
     try {
-      final rawResults = await _repository.searchManga(state.sourceId, keyword.trim(), firstPage, {});
+      final sourceQuery = await _queryForSource(keyword.trim(), state.sourceId);
+      final rawResults = await _repository.searchManga(state.sourceId, sourceQuery, firstPage, {});
       _seenRawIds
         ..clear()
         ..addAll(rawResults.map((m) => m.id));
@@ -219,7 +231,8 @@ class SearchCubit extends Cubit<SearchState> {
     emit(state.copyWith(status: SearchStatus.loadingMore));
     try {
       final nextPage = state.currentPage + 1;
-      final rawResults = await _repository.searchManga(state.sourceId, state.keyword, nextPage, {});
+      final sourceQuery = await _queryForSource(state.keyword, state.sourceId);
+      final rawResults = await _repository.searchManga(state.sourceId, sourceQuery, nextPage, {});
       final unseenRaw = rawResults.where((m) => _seenRawIds.add(m.id)).toList();
 
       if (rawResults.isNotEmpty && unseenRaw.isEmpty) {
@@ -255,7 +268,8 @@ class SearchCubit extends Cubit<SearchState> {
       hasMore: true,
     ));
     try {
-      final rawResults = await _repository.searchManga(state.sourceId, state.keyword, firstPage, {});
+      final sourceQuery = await _queryForSource(state.keyword, state.sourceId);
+      final rawResults = await _repository.searchManga(state.sourceId, sourceQuery, firstPage, {});
       _seenRawIds
         ..clear()
         ..addAll(rawResults.map((m) => m.id));
@@ -321,7 +335,8 @@ class SearchCubit extends Cubit<SearchState> {
 
     await Future.wait(sources.map((s) async {
       try {
-        final rawResults = await _repository.searchManga(s.id, trimmed, s.firstPage, {});
+        final sourceQuery = await _queryForSource(trimmed, s.id);
+        final rawResults = await _repository.searchManga(s.id, sourceQuery, s.firstPage, {});
         _seenRawIdsBySource[s.id] = rawResults.map((m) => m.id).toSet();
         final results = await _applyResultFilters(rawResults);
         _updateSlice(
@@ -374,7 +389,8 @@ class SearchCubit extends Cubit<SearchState> {
 
     try {
       final nextPage = slice.currentPage + 1;
-      final rawResults = await _repository.searchManga(sourceId, state.keyword, nextPage, {});
+      final sourceQuery = await _queryForSource(state.keyword, sourceId);
+      final rawResults = await _repository.searchManga(sourceId, sourceQuery, nextPage, {});
       final seen = _seenRawIdsBySource.putIfAbsent(sourceId, () => <String>{});
       final unseenRaw = rawResults.where((m) => seen.add(m.id)).toList();
 
@@ -419,7 +435,8 @@ class SearchCubit extends Cubit<SearchState> {
     );
 
     try {
-      final rawResults = await _repository.searchManga(sourceId, state.keyword, firstPage, {});
+      final sourceQuery = await _queryForSource(state.keyword, sourceId);
+      final rawResults = await _repository.searchManga(sourceId, sourceQuery, firstPage, {});
       _seenRawIdsBySource[sourceId] = rawResults.map((m) => m.id).toSet();
       final results = await _applyResultFilters(rawResults);
       _updateSlice(

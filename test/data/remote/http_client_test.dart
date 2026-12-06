@@ -82,6 +82,59 @@ void main() {
       expect(options.method, 'POST');
     });
 
+    test('retries transient GET failures a bounded number of times', () async {
+      final client = HttpClient(dio: mockDio);
+      var calls = 0;
+      when(() => mockDio.request<dynamic>(
+            any(),
+            data: any(named: 'data'),
+            queryParameters: any(named: 'queryParameters'),
+            options: any(named: 'options'),
+          )).thenAnswer((_) async {
+        calls++;
+        if (calls == 1) {
+          throw DioException(
+            requestOptions: RequestOptions(path: 'https://example.com/api'),
+            type: DioExceptionType.connectionTimeout,
+          );
+        }
+        return _fakeResponse(data: 'recovered');
+      });
+
+      final response = await client.execute(
+        const FetchConfig(url: 'https://example.com/api'),
+      );
+
+      expect(response.data, 'recovered');
+      expect(calls, 2);
+    });
+
+    test('does not retry POST requests after a connection failure', () async {
+      final client = HttpClient(dio: mockDio);
+      var calls = 0;
+      when(() => mockDio.request<dynamic>(
+            any(),
+            data: any(named: 'data'),
+            queryParameters: any(named: 'queryParameters'),
+            options: any(named: 'options'),
+          )).thenAnswer((_) async {
+        calls++;
+        throw DioException(
+          requestOptions: RequestOptions(path: 'https://example.com/login'),
+          type: DioExceptionType.connectionTimeout,
+        );
+      });
+
+      await expectLater(
+        client.execute(FetchConfig(
+          url: 'https://example.com/login',
+          method: HttpMethod.post,
+        )),
+        throwsA(isA<DioException>()),
+      );
+      expect(calls, 1);
+    });
+
     test('passes headers, extra, query parameters, and responseType through Options',
         () async {
       final client = HttpClient(dio: mockDio);

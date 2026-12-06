@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:comic_reader/data/local/auth_store.dart';
+import 'package:comic_reader/core/models/fetch_config.dart';
 import 'package:comic_reader/data/remote/http_client.dart';
 import 'package:comic_reader/data/sources/manga_source.dart';
 import 'package:comic_reader/data/sources/pica_comic.dart';
@@ -165,6 +166,138 @@ class _LoginDialogState extends State<_LoginDialog> {
     }
   }
 
+  Future<void> _openCookieEditor() async {
+    final source = widget.source;
+    final controller = TextEditingController(
+      text: GetIt.instance<AuthStore>().getCookie(source.id) ?? '',
+    );
+    var checking = false;
+    String? message;
+    try {
+      final saved = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) => AlertDialog(
+            title: Text('${source.name} Cookie 登录'),
+            content: SizedBox(
+              width: 360,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    '粘贴你本人在该网站登录后，从浏览器开发者工具或 Cookie 管理器复制的 Cookie 请求头。Cookie 会保存在平台安全存储中，不会写入普通备份或日志（Web 平台仅使用加密本地存储）。请勿粘贴他人的会话信息。',
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: controller,
+                    minLines: 3,
+                    maxLines: 6,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Cookie 请求头',
+                      hintText: 'name=value; another=value',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (message != null) ...[
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(message!, style: const TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: checking ? null : () async {
+                  final confirmed = await showDialog<bool>(
+                    context: dialogContext,
+                    builder: (confirmContext) => AlertDialog(
+                      title: const Text('清除 Cookie？'),
+                      content: const Text('将删除此来源保存的 Cookie，并停止在请求中发送它。其他登录令牌不会被删除。'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(confirmContext, false), child: const Text('取消')),
+                        FilledButton(onPressed: () => Navigator.pop(confirmContext, true), child: const Text('清除')),
+                      ],
+                    ),
+                  );
+                  if (confirmed == true) {
+                    await GetIt.instance<AuthStore>().clearCookie(source.id);
+                    source.clearCookie();
+                    controller.clear();
+                    setDialogState(() => message = '已清除该来源的 Cookie。');
+                  }
+                },
+                child: const Text('清除 Cookie'),
+              ),
+              TextButton(
+                onPressed: checking ? null : () => Navigator.pop(dialogContext, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: checking ? null : () async {
+                  final cookie = controller.text.trim();
+                  if (cookie.isEmpty || cookie.length > 16000 ||
+                      cookie.contains('\n') || cookie.contains('\r')) {
+                    setDialogState(() => message = 'Cookie 为空、过长或包含换行，请检查复制内容。');
+                    return;
+                  }
+                  setDialogState(() { checking = true; message = '正在安全保存并检查网站连通性…'; });
+                  try {
+                    final authStore = GetIt.instance<AuthStore>();
+                    await authStore.saveExtra(source.id, {'cookie': cookie});
+                    source.syncExtraData({'cookie': cookie});
+                    final href = source.href;
+                    if (href == null || href.isEmpty) {
+                      if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+                      return;
+                    }
+                    final response = await GetIt.instance<HttpClient>().execute(
+                      FetchConfig(
+                        url: href,
+                        headers: {
+                          'Cookie': cookie,
+                          if (source.userAgent != null) 'User-Agent': source.userAgent!,
+                        },
+                        timeout: const Duration(seconds: 15),
+                      ),
+                    );
+                    setDialogState(() {
+                      checking = false;
+                      message = '网站已响应（HTTP ${response.statusCode}）。这只能确认网络可达，不代表 Cookie 一定有效。';
+                    });
+                    await Future<void>.delayed(const Duration(milliseconds: 900));
+                    if (dialogContext.mounted) Navigator.pop(dialogContext, true);
+                  } catch (e) {
+                    setDialogState(() {
+                      checking = false;
+                      final raw = e.toString().toLowerCase();
+                      message = raw.contains('401') || raw.contains('403')
+                          ? '网站拒绝了请求（401/403）。Cookie 可能失效，或该站点需要额外验证。'
+                          : raw.contains('timeout') || raw.contains('socket')
+                              ? '网络连接超时/失败。Cookie 无法修复 DNS、代理或线路延迟问题。'
+                              : '已保存 Cookie，但连通性检查失败。请检查网络或稍后重试。';
+                    });
+                  }
+                },
+                child: checking
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Text('保存并检查'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (saved == true && mounted) Navigator.of(context).pop(true);
+    } finally {
+      controller.dispose();
+    }
+  }
+
   Future<void> _openRegisterPage() async {
     final url = widget.source.registerUrl;
     if (url == null) return;
@@ -253,6 +386,18 @@ class _LoginDialogState extends State<_LoginDialog> {
               ),
               enabled: !_loading,
               onSubmitted: (_) => _login(),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _loading ? null : _openCookieEditor,
+                icon: const Icon(Icons.key, size: 16),
+                label: const Text('使用 Cookie / 已有网页登录状态'),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
             ),
             if (source.registerUrl != null) ...[
               const SizedBox(height: 4),

@@ -8,6 +8,7 @@ Widget buildFileImage({
   required BoxFit fit,
   required VoidCallback onFailed,
   Widget Function(ExtendedImageState state)? onCompleted,
+  bool reserveVerticalSpace = false,
 }) {
   return const Center(
     child: Text('File loading not supported on web'),

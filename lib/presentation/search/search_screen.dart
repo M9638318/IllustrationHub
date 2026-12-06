@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:get_it/get_it.dart';
 import 'package:comic_reader/domain/entities/entities.dart';
+import 'package:comic_reader/presentation/search/widgets/tag_autocomplete_input.dart';
 import 'package:comic_reader/domain/repositories/manga_repository.dart';
 import 'package:comic_reader/data/sources/source_registry.dart';
 import 'package:comic_reader/core/ai/ai_service.dart';
@@ -278,6 +279,7 @@ class _AdvancedSearchSheetState extends State<_AdvancedSearchSheet> {
   late final TextEditingController _author =
       TextEditingController(text: widget.initial.authorQuery);
   late WorkTypeFilter _workType = widget.initial.workType;
+  String _tagCategory = 'all';
   late DateTime? _from = widget.initial.publishedFrom;
   late DateTime? _to = widget.initial.publishedTo;
 
@@ -328,6 +330,7 @@ class _AdvancedSearchSheetState extends State<_AdvancedSearchSheet> {
       _excludedTags.clear();
       _author.clear();
       _workType = WorkTypeFilter.all;
+      _tagCategory = 'all';
       _from = null;
       _to = null;
     });
@@ -378,24 +381,38 @@ class _AdvancedSearchSheetState extends State<_AdvancedSearchSheet> {
                         setState(() => _workType = selected.first),
                   ),
                   const SizedBox(height: 18),
-                  TextField(
-                    controller: _requiredTags,
+                  DropdownButtonFormField<String>(
+                    value: _tagCategory,
                     decoration: const InputDecoration(
-                      labelText: '必须包含的标签',
-                      hintText: '例如：白发, 制服, 猫耳',
-                      helperText: '多个标签用逗号分隔；作品必须同时包含这些标签',
+                      labelText: '标签类别（联想筛选）',
                       border: OutlineInputBorder(),
+                      isDense: true,
                     ),
+                    items: const [
+                      DropdownMenuItem(value: 'all', child: Text('全部类别')),
+                      DropdownMenuItem(value: 'general', child: Text('一般标签')),
+                      DropdownMenuItem(value: 'artist', child: Text('画师')),
+                      DropdownMenuItem(value: 'copyright', child: Text('作品 / IP')),
+                      DropdownMenuItem(value: 'character', child: Text('角色')),
+                      DropdownMenuItem(value: 'meta', child: Text('元数据')),
+                      DropdownMenuItem(value: 'design', child: Text('设计')),
+                      DropdownMenuItem(value: 'other', child: Text('其他')),
+                    ],
+                    onChanged: (value) => setState(() => _tagCategory = value ?? 'all'),
                   ),
                   const SizedBox(height: 12),
-                  TextField(
+                  TagAutocompleteInput(
+                    controller: _requiredTags,
+                    label: '必须包含的标签',
+                    hint: '例如：白发, 制服, 猫耳',
+                    category: _tagCategory,
+                  ),
+                  const SizedBox(height: 12),
+                  TagAutocompleteInput(
                     controller: _excludedTags,
-                    decoration: const InputDecoration(
-                      labelText: '排除标签',
-                      hintText: '例如：机甲, 恐怖',
-                      helperText: '匹配任意一个排除标签的作品都会隐藏',
-                      border: OutlineInputBorder(),
-                    ),
+                    label: '排除标签',
+                    hint: '例如：机甲, 恐怖',
+                    category: _tagCategory,
                   ),
                   const SizedBox(height: 12),
                   TextField(
