@@ -117,7 +117,9 @@ class MangaRepositoryImpl implements MangaRepository {
           : ((expectedCount + 199) ~/ 200).clamp(1, 20).toInt();
       for (var page = 1; page <= pages; page++) {
         if (page > 1) {
-          await Future<void>.delayed(Duration(milliseconds: source.batchDelay));
+          await Future<void>.delayed(
+            Duration(milliseconds: source.batchDelay),
+          );
         }
         final rawConfig = albumSource.prepareArtworkImagesFetch(
           mangaId,
@@ -131,7 +133,8 @@ class MangaRepositoryImpl implements MangaRepository {
           () => albumSource.prepareArtworkImagesFetch(mangaId, detail, page: page),
         );
         allImages.addAll(
-            albumSource.parseArtworkImages(imageResponse.data, detail));
+          albumSource.parseArtworkImages(imageResponse.data, detail),
+        );
       }
       if (detail.artworkPostIds.isNotEmpty) {
         final order = <String, int>{
