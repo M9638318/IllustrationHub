@@ -1,0 +1,56 @@
+name: Build Windows Release
+
+# 在 Windows 主机上构建 Flutter 桌面端（Linux/macOS 无法交叉编译 MSVC 目标）
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "pubspec.yaml"
+      - "lib/**"
+      - "windows/**"
+      - ".github/workflows/build_windows.yml"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.41.9"
+          cache: true
+
+      - name: Restore binary assets (fonts/icons are stored as base64 chunks)
+        shell: bash
+        run: bash tools/restore_assets.sh
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Build Windows release
+        run: flutter build windows --release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)' ).Matches.Groups[1].Value
+          $name = "ComicReader-$ver-Windows-x64.zip"
+          Compress-Archive -Path build/windows/x64/runner/* -DestinationPath $name
+          Write-Host "PACKAGE_NAME=$name" >> $env:GITHUB_ENV
+          Get-FileHash $name -Algorithm SHA256 | Format-List
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ComicReader-Windows-x64
+          path: ComicReader-*-Windows-x64.zip
+
+      - name: Upload checksums
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ComicReader-Windows-x64-sha256
+          path: "*.sha256"
