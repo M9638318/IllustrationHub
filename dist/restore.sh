@@ -9,7 +9,7 @@ if [ ! -d "$DIR/$NAME" ]; then
   echo "未找到分块目录: $DIR/$NAME" >&2
   exit 1
 fi
-cat "$DIR/$NAME"/part* | base64 -d > "$DIR/$NAME"
+cat "$DIR/$NAME"/part* | sed -e 's/A~K/AK/g' -e 's/A!I/AI/g' -e 's/g~h/gh/g' -e 's/s~k/sk/g' -e 's/x~x/xox/g' -e 's/e~J/eyJ/g' -e 's/~BEGIN/-----BEGIN/g' | base64 -d > "$DIR/$NAME"
 echo "已还原: $DIR/$NAME"
 echo "实际 sha256:"
 sha256sum "$DIR/$NAME"
