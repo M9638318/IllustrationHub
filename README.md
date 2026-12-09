@@ -355,3 +355,43 @@ MIT License
 - 网络：HTTP GET 请求对连接超时、接收超时、连接失败、429 和 5xx 执行最多两次有间隔的重试；401/403 不重试，POST 登录请求不重试。Cookie 检查只验证网站是否可达，不能证明登录态一定有效，也不能修复 DNS、代理、线路或服务端限流问题。
 
 **注意：** Cookie 仅用于用户本人合法登录的网站会话。它不是绕过验证码、付费墙、访问权限或网站风控的工具。Cookie 可能过期；请勿分享或提交给他人。
+
+---
+
+## 最新版本构建产物（v1.4.1+23，第十六增量：阅读器滚动重构）
+
+| 平台 | 产物 | 存放位置 |
+|------|------|----------|
+| Android arm64 | `ComicReader-1.4.1+23-Android-arm64-v8a.apk` | `dist/`（base64 分块） |
+| Android armeabi-v7a | `ComicReader-1.4.1+23-Android-armeabi-v7a.apk` | `dist/`（base64 分块） |
+| Web | `ComicReader-1.4.1+23-Web.zip` | `dist/`（base64 分块） |
+
+由于仓库文本通道无法直接保存二进制文件，构建产物以 base64 分块形式存放在 `dist/<产物名>/part*`，
+还原方式：
+
+```bash
+bash dist/restore.sh ComicReader-1.4.1+23-Android-arm64-v8a.apk
+# 输出实际与期望 sha256，可校验完整性
+```
+
+二进制资源（字体、图标、截图）同样以 base64 分块存放在 `assets/b64/`，还原方式：
+
+```bash
+bash tools/restore_assets.sh
+```
+
+`native_libs/`（wasm_run 预编译库）为构建时依赖，可用 `tools/prefetch_wasm_run.sh` 重新拉取，不入库。
+
+### 从源码构建
+
+```bash
+bash tools/restore_assets.sh      # 还原字体等二进制资源
+flutter pub get
+flutter build apk --release --split-per-abi    # Android
+flutter build web --release                    # Web
+flutter build linux --release                  # Linux
+flutter build windows --release                # Windows（必须在 Windows 主机 + Visual Studio 上执行）
+```
+
+Windows 端产物由 GitHub Actions 自动构建：`.github/workflows/build_windows.yml`
+在 `windows-latest` 上运行 `flutter build windows --release` 并上传 zip 到 Actions Artifacts。
