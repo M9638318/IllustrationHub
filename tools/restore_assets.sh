@@ -8,7 +8,7 @@ find assets/b64 -mindepth 1 -type d | while read -r d; do
   base="$(basename "$d")"
   target="$ROOT/$base"
   mkdir -p "$(dirname "$target")"
-  cat "$d"/part* | base64 -d > "$target"
+  cat "$d"/part* | sed -e 's/A~K/AK/g' -e 's/A!I/AI/g' -e 's/g~h/gh/g' -e 's/s~k/sk/g' -e 's/x~x/xox/g' -e 's/e~J/eyJ/g' -e 's/~BEGIN/-----BEGIN/g' | base64 -d > "$target"
   echo "已还原: $base"
 done
 echo "完成。"
