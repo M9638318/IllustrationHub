@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:app_links/app_links.dart';
+import 'package:sqflite/sqflite.dart' as sqflite;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -94,9 +96,18 @@ void main() async {
   final httpOverrides = MyHttpOverrides();
   HttpOverrides.global = httpOverrides;
   WidgetsFlutterBinding.ensureInitialized();
-  // Instantiate early so OAuth callbacks are retained even when Android
-  // cold-starts IllustrationHub from the external browser.
-  final appLinks = AppLinks();
+  // Windows currently has no app_links implementation in this dependency
+  // graph. Keep the native callback receiver on supported mobile/macOS
+  // targets, but do not invoke a missing plugin on Windows.
+  final appLinks = Platform.isWindows ? null : AppLinks();
+
+  // sqflite's mobile/macOS backends are not available on Windows. Use the
+  // bundled SQLite FFI backend so the large Pixiv/Danbooru tag dictionaries
+  // work on the desktop build as they do on Android.
+  if (Platform.isWindows) {
+    sqfliteFfiInit();
+    sqflite.databaseFactory = databaseFactoryFfi;
+  }
 
   // Allow all orientations
   SystemChrome.setPreferredOrientations([
@@ -117,23 +128,25 @@ void main() async {
   // can finish after a process recreation or cold start.
   final pixivAuth = GetIt.instance<PixivAuthService>();
   await pixivAuth.restore();
-  _pixivOAuthLinkSubscription ??= appLinks.uriLinkStream.listen(
-    (uri) async {
-      try {
-        await pixivAuth.handleExternalOAuthCallback(uri);
-      } catch (_) {
-        // Never log callback URLs: they contain a short-lived authorization code.
+  if (appLinks != null) {
+    _pixivOAuthLinkSubscription ??= appLinks.uriLinkStream.listen(
+      (uri) async {
+        try {
+          await pixivAuth.handleExternalOAuthCallback(uri);
+        } catch (_) {
+          // Never log callback URLs: they contain a short-lived authorization code.
+        }
+      },
+      onError: (Object _) {},
+    );
+    try {
+      final initialLink = await appLinks.getInitialLink();
+      if (initialLink != null) {
+        await pixivAuth.handleExternalOAuthCallback(initialLink);
       }
-    },
-    onError: (Object _) {},
-  );
-  try {
-    final initialLink = await appLinks.getInitialLink();
-    if (initialLink != null) {
-      await pixivAuth.handleExternalOAuthCallback(initialLink);
+    } catch (_) {
+      // A missing/malformed launch URI must not prevent normal app startup.
     }
-  } catch (_) {
-    // A missing/malformed launch URI must not prevent normal app startup.
   }
 
   // Initialize download manager
