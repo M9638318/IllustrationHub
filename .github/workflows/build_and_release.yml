@@ -1,0 +1,203 @@
+name: Build and Release IllustrationHub
+
+# 在 GitHub Actions 上构建三端产物（Windows 必须在 Windows runner 上编译，
+# Flutter 不支持在 Linux 交叉编译 MSVC 目标），并创建 GitHub Release 挂载软件。
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+    paths:
+      - "pubspec.yaml"
+      - "lib/**"
+      - "windows/**"
+      - "android/**"
+      - "web/**"
+      - "tools/**"
+      - ".github/workflows/build_and_release.yml"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "要创建的 Release 标签（留空则用 pubspec 版本号）"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.41.9"
+          cache: true
+
+      - name: Restore binary assets (fonts/icons stored as base64 chunks)
+        shell: bash
+        run: bash tools/restore_assets.sh
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Prefetch wasm_run native runtime
+        shell: bash
+        run: bash tools/prefetch_wasm_run.sh android
+
+      - name: Build APKs (split per ABI)
+        run: flutter build apk --release --split-per-abi
+
+      - name: Package APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(grep -m1 '^version:' pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          mkdir -p out
+          for f in build/app/outputs/flutter-apk/app-*-release.apk; do
+            name=$(basename "$f" | sed 's/^app-/ComicReader-'"$VER"'-Android-/; s/-release\.apk$/.apk/')
+            cp "$f" "out/$name"
+            sha256sum "out/$name" > "out/$name.sha256"
+            echo "PACKED $name"
+          done
+          ls -la out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: comic-reader-android
+          path: out/
+          retention-days: 30
+
+  build-web:
+    name: Build Web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.41.9"
+          cache: true
+
+      - name: Restore binary assets
+        shell: bash
+        run: bash tools/restore_assets.sh
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Build web
+        run: flutter build web --release
+
+      - name: Package web
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(grep -m1 '^version:' pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          mkdir -p out
+          cp -r build/web/. out/web/
+          (cd out && zip -qr "../ComicReader-$VER-Web.zip" web)
+          mv "../ComicReader-$VER-Web.zip" out/
+          sha256sum "out/ComicReader-$VER-Web.zip" > "out/ComicReader-$VER-Web.zip.sha256"
+          ls -la out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: comic-reader-web
+          path: out/
+          retention-days: 30
+
+  build-windows:
+    name: Build Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.41.9"
+          cache: true
+
+      - name: Restore binary assets
+        shell: bash
+        run: bash tools/restore_assets.sh
+
+      - name: Resolve dependencies
+        run: flutter pub get
+
+      - name: Prefetch wasm_run native runtime (windows x64)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/windows/prefetch_wasm_run.ps1 -Architecture x64
+
+      - name: Build Windows release
+        run: flutter build windows --release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)').Matches.Groups[1].Value
+          $name = "ComicReader-$ver-Windows-x64.zip"
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Compress-Archive -Path build/windows/x64/runner/* -DestinationPath "out/$name" -Force
+          (Get-FileHash "out/$name" -Algorithm SHA256).Hash.ToLower() + "  $name" | Out-File "out/$name.sha256" -Encoding ascii
+          Write-Host "PACKAGE_NAME=$name"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: comic-reader-windows
+          path: out/
+          retention-days: 30
+
+  create-release:
+    name: Create GitHub Release
+    needs: [ build-android, build-web, build-windows ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          find artifacts -type f \( -name '*.apk' -o -name '*.zip' -o -name '*.sha256' \) \
+            | while read -r f; do
+                base=$(basename "$f")
+                [ -f "release/$base" ] || cp "$f" "release/$base"
+              done
+          ls -la release/
+
+      - name: Create release and upload assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -m1 '^version:' pubspec.yaml | awk '{print $2}' | tr -d '\r')
+          TAG="${{ github.event.inputs.release_tag }}"
+          [ -n "$TAG" ] || TAG="v$VERSION"
+          echo "RELEASE_TAG=$TAG"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, deleting assets and recreating."
+            gh release delete "$TAG" --yes --cleanup-tag || true
+          fi
+
+          gh release create "$TAG" \
+            --title "IllustrationHub $VERSION" \
+            --generate-notes \
+            release/*.apk release/*.zip release/*.sha256
+
+          echo "=== published ==="
+          gh release view "$TAG" --json url,name,tagName --jq '.url'
