@@ -59,6 +59,9 @@ class MangaDexSource extends MangaSource {
   }
 
   @override
+  String getMangaWebUrl(String mangaId) => '$_siteBase/title/$mangaId';
+
+  @override
   String get id => sourceId;
 
   @override

@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart' show ResponseType;
 import 'package:flutter/foundation.dart';
+import 'package:html/parser.dart' as html_parser;
 import 'package:comic_reader/core/models/fetch_config.dart';
 import 'package:comic_reader/data/remote/http_client.dart';
 import 'package:comic_reader/data/repositories/hanabi_chapter_decryptor.dart';
@@ -53,36 +55,7 @@ class ChapterImagePipeline {
     // Use source.firstPage for initial page (E-Hentai is 0-based)
     final effectivePage = page == 1 ? source.firstPage : page;
 
-    // JMC: fetch scramble_id before loading chapter to determine correct unscramble threshold
-    if (source is JmComic) {
-      try {
-        var scrambleConfig = source.prepareScrambleFetch(chapterId);
-        scrambleConfig = _pipeline.mergeHeaders(scrambleConfig, source);
-        debugPrint('[getChapter] JMC: Fetching scramble_id for chapter $chapterId');
-        final scrambleResponse = await _pipeline.executeWithFallback(
-          scrambleConfig, source, () => source.prepareScrambleFetch(chapterId),
-        );
-        final responseText = scrambleResponse.data?.toString() ?? '';
-        source.parseScrambleResponse(responseText);
-        debugPrint('[getChapter] JMC: scramble_id updated');
-      } catch (e) {
-        debugPrint('[getChapter] JMC: Failed to fetch scramble_id: $e (using default)');
-      }
-    }
-
-    // Hitomi: fetch gg.js before chapter to determine image CDN subdomain routing
-    if (source is Hitomi && source.needsGgRefresh) {
-      try {
-        var ggConfig = source.prepareGgFetch();
-        ggConfig = _pipeline.mergeHeaders(ggConfig, source);
-        debugPrint('[getChapter] Hitomi: Fetching gg.js');
-        final ggResponse = await _httpClient.execute(ggConfig);
-        source.parseGgResponse(ggResponse.data?.toString() ?? '');
-        debugPrint('[getChapter] Hitomi: gg.js updated');
-      } catch (e) {
-        debugPrint('[getChapter] Hitomi: Failed to fetch gg.js: $e (using fallback)');
-      }
-    }
+    await _prepareSourceForChapter(source, chapterId);
 
     var config = source.prepareChapterFetch(mangaId, chapterId, effectivePage, extra: extra);
     config = _pipeline.mergeHeaders(config, source);
@@ -185,8 +158,13 @@ class ChapterImagePipeline {
       var canLoadMore = result.canLoadMore;
       while (canLoadMore && result.nextPage != null) {
         currentPage = result.nextPage!;
-        final nextConfig = source.prepareChapterFetch(mangaId, chapterId, currentPage, extra: extra);
-        final nextResponse = await _httpClient.execute(_pipeline.mergeHeaders(nextConfig, source));
+        var nextConfig = source.prepareChapterFetch(mangaId, chapterId, currentPage, extra: extra);
+        nextConfig = _pipeline.mergeHeaders(nextConfig, source);
+        final nextResponse = await _pipeline.executeWithFallback(
+          nextConfig,
+          source,
+          () => source.prepareChapterFetch(mangaId, chapterId, currentPage, extra: extra),
+        );
         result = source.parseChapter(nextResponse.data, mangaId, chapterId, currentPage);
         if (result.nextExtra != null) {
           final moreUrls = jsonDecode(result.nextExtra!) as List;
@@ -222,10 +200,27 @@ class ChapterImagePipeline {
   }) async* {
     final effectivePage = page == 1 ? source.firstPage : page;
 
-    // Phase 1: Initial fetch
-    final config = source.prepareChapterFetch(mangaId, chapterId, effectivePage, extra: extra);
-    final response = await _httpClient.execute(_pipeline.mergeHeaders(config, source));
+    // Keep the same source-specific bootstrap and domain fallback behavior as
+    // getChapter(). The reader UI always uses this streaming path, so missing
+    // either step here caused selected sources to return an empty image list.
+    await _prepareSourceForChapter(source, chapterId);
+
+    // Phase 1: Initial fetch. Always use the source-aware fallback pipeline;
+    // JMComic and Wu55 can rotate/discover domains when an endpoint fails.
+    var config = source.prepareChapterFetch(mangaId, chapterId, effectivePage, extra: extra);
+    config = _pipeline.mergeHeaders(config, source);
+    final response = await _pipeline.executeWithFallback(
+      config,
+      source,
+      () => source.prepareChapterFetch(mangaId, chapterId, effectivePage, extra: extra),
+    );
     var result = source.parseChapter(response.data, mangaId, chapterId, effectivePage);
+    debugPrint(
+      '[getChapterStream] source=${source.id} chapter=$chapterId '
+      'responseType=${response.data.runtimeType} '
+      'images=${result.chapter.images.length} '
+      'nextExtra=${result.nextExtra != null} canLoadMore=${result.canLoadMore}',
+    );
 
     // Preflight: detect CF on image CDN before streaming images to reader
     if (source.cloudflareUrl != null &&
@@ -261,8 +256,13 @@ class ChapterImagePipeline {
       var canLoadMore = result.canLoadMore;
       while (canLoadMore && result.nextPage != null) {
         currentPage = result.nextPage!;
-        final nextConfig = source.prepareChapterFetch(mangaId, chapterId, currentPage, extra: extra);
-        final nextResponse = await _httpClient.execute(_pipeline.mergeHeaders(nextConfig, source));
+        var nextConfig = source.prepareChapterFetch(mangaId, chapterId, currentPage, extra: extra);
+        nextConfig = _pipeline.mergeHeaders(nextConfig, source);
+        final nextResponse = await _pipeline.executeWithFallback(
+          nextConfig,
+          source,
+          () => source.prepareChapterFetch(mangaId, chapterId, currentPage, extra: extra),
+        );
         result = source.parseChapter(nextResponse.data, mangaId, chapterId, currentPage);
         if (result.nextExtra != null) {
           final moreUrls = jsonDecode(result.nextExtra!) as List;
@@ -350,9 +350,15 @@ class ChapterImagePipeline {
     var canLoadMore = canLoadMoreInitial;
     var nextPage = nextPageInitial;
     while (canLoadMore && nextPage != null) {
-      final nextConfig = source.prepareChapterFetch(mangaId, chapterId, nextPage, extra: extra);
-      final nextResponse = await _httpClient.execute(_pipeline.mergeHeaders(nextConfig, source));
-      final nextResult = source.parseChapter(nextResponse.data, mangaId, chapterId, nextPage);
+      final currentPage = nextPage;
+      var nextConfig = source.prepareChapterFetch(mangaId, chapterId, currentPage, extra: extra);
+      nextConfig = _pipeline.mergeHeaders(nextConfig, source);
+      final nextResponse = await _pipeline.executeWithFallback(
+        nextConfig,
+        source,
+        () => source.prepareChapterFetch(mangaId, chapterId, currentPage, extra: extra),
+      );
+      final nextResult = source.parseChapter(nextResponse.data, mangaId, chapterId, currentPage);
       allImages.addAll(nextResult.chapter.images);
       canLoadMore = nextResult.canLoadMore;
       nextPage = nextResult.nextPage;
@@ -489,9 +495,17 @@ class ChapterImagePipeline {
     for (int i = 0; i < allImagePageUrls.length; i++) {
       final pageUrl = allImagePageUrls[i];
       try {
-        final imgConfig = FetchConfig(url: pageUrl as String);
-        final imgResponse = await _httpClient.execute(_pipeline.mergeHeaders(imgConfig, source));
-        final imgHtml = imgResponse.data as String;
+        final imgConfig = FetchConfig(
+          url: pageUrl as String,
+          responseType: ResponseType.plain,
+        );
+        final mergedConfig = _pipeline.mergeHeaders(imgConfig, source);
+        final imgResponse = await _pipeline.executeWithFallback(
+          mergedConfig,
+          source,
+          () => imgConfig,
+        );
+        final imgHtml = imgResponse.data?.toString() ?? '';
         if (i == 0) {
           debugPrint('[getChapter] First image page HTML length: ${imgHtml.length}');
           debugPrint('[getChapter] First image page contains img#img: ${imgHtml.contains('id="img"')}');
@@ -503,17 +517,9 @@ class ChapterImagePipeline {
           resolvedImages.addAll(multi);
           continue;
         }
-        // Parse img#img src from the image page (handle src before or after id)
-        String? imgSrc;
-        final srcMatch1 = RegExp(r'<img[^>]+id="img"[^>]+src="([^"]+)"').firstMatch(imgHtml);
-        if (srcMatch1 != null) {
-          imgSrc = srcMatch1.group(1);
-        } else {
-          final srcMatch2 = RegExp(r'<img[^>]+src="([^"]+)"[^>]+id="img"').firstMatch(imgHtml);
-          if (srcMatch2 != null) {
-            imgSrc = srcMatch2.group(1);
-          }
-        }
+        // HTML parsing handles attribute order, single quotes, lazy-load
+        // attributes and relative URLs more reliably than the old strict regex.
+        final imgSrc = _extractImageUrlFromPageHtml(imgHtml, pageUrl.toString());
         if (imgSrc != null && imgSrc.isNotEmpty) {
           resolvedImages.add(ChapterImage(
             url: imgSrc,
@@ -556,9 +562,17 @@ class ChapterImagePipeline {
     for (int i = 0; i < allImagePageUrls.length; i++) {
       final pageUrl = allImagePageUrls[i];
       try {
-        final imgConfig = FetchConfig(url: pageUrl as String);
-        final imgResponse = await _httpClient.execute(_pipeline.mergeHeaders(imgConfig, source));
-        final imgHtml = imgResponse.data as String;
+        final imgConfig = FetchConfig(
+          url: pageUrl as String,
+          responseType: ResponseType.plain,
+        );
+        final mergedConfig = _pipeline.mergeHeaders(imgConfig, source);
+        final imgResponse = await _pipeline.executeWithFallback(
+          mergedConfig,
+          source,
+          () => imgConfig,
+        );
+        final imgHtml = imgResponse.data?.toString() ?? '';
         final multi = source.parseChapterImagePage(imgHtml);
         if (multi != null) {
           multiMode = true;
@@ -566,16 +580,7 @@ class ChapterImagePipeline {
           yield List<ChapterImage>.from(multiImages);
           continue;
         }
-        String? imgSrc;
-        final srcMatch1 = RegExp(r'<img[^>]+id="img"[^>]+src="([^"]+)"').firstMatch(imgHtml);
-        if (srcMatch1 != null) {
-          imgSrc = srcMatch1.group(1);
-        } else {
-          final srcMatch2 = RegExp(r'<img[^>]+src="([^"]+)"[^>]+id="img"').firstMatch(imgHtml);
-          if (srcMatch2 != null) {
-            imgSrc = srcMatch2.group(1);
-          }
-        }
+        final imgSrc = _extractImageUrlFromPageHtml(imgHtml, pageUrl.toString());
         if (imgSrc != null && imgSrc.isNotEmpty) {
           resolvedImages[i] = ChapterImage(
             url: imgSrc,
@@ -595,4 +600,115 @@ class ChapterImagePipeline {
       }
     }
   }
+
+  /// Performs source-specific bootstrap requests that must happen before the
+  /// chapter manifest is parsed. Historically these ran only in getChapter(),
+  /// while the actual reader uses getChapterStream().
+  Future<void> _prepareSourceForChapter(
+    MangaSource source,
+    String chapterId,
+  ) async {
+    if (source is JmComic) {
+      try {
+        var config = source.prepareScrambleFetch(chapterId);
+        config = _pipeline.mergeHeaders(config, source);
+        debugPrint('[ChapterImagePipeline] JMComic: refreshing scramble_id for $chapterId');
+        final response = await _pipeline.executeWithFallback(
+          config,
+          source,
+          () => source.prepareScrambleFetch(chapterId),
+        );
+        source.parseScrambleResponse(response.data?.toString() ?? '');
+        debugPrint('[ChapterImagePipeline] JMComic: scramble_id refreshed');
+      } catch (error) {
+        // Keep the source's documented default behavior if the optional
+        // bootstrap endpoint is unavailable; the actual chapter request will
+        // still produce a more useful error if the chapter itself fails.
+        debugPrint('[ChapterImagePipeline] JMComic scramble_id refresh failed: $error');
+      }
+    }
+
+    if (source is Hitomi && source.needsGgRefresh) {
+      try {
+        var config = source.prepareGgFetch();
+        config = _pipeline.mergeHeaders(config, source);
+        debugPrint('[ChapterImagePipeline] Hitomi: refreshing gg.js');
+        final response = await _pipeline.executeWithFallback(
+          config,
+          source,
+          source.prepareGgFetch,
+        );
+        source.parseGgResponse(response.data?.toString() ?? '');
+        debugPrint('[ChapterImagePipeline] Hitomi: gg.js refreshed');
+      } catch (error) {
+        debugPrint('[ChapterImagePipeline] Hitomi gg.js refresh failed: $error');
+      }
+    }
+  }
+
+  /// Extracts a chapter image from a page that contains an image viewer.
+  /// Handles both standard `#img` markup and common lazy-load variants.
+  String? _extractImageUrlFromPageHtml(String html, String pageUrl) {
+    if (html.trim().isEmpty) return null;
+    try {
+      final document = html_parser.parse(html);
+      final candidates = [
+        document.querySelector('img#img'),
+        document.querySelector('#img img'),
+        document.querySelector('img#image'),
+        document.querySelector('img[data-src]'),
+        document.querySelector('img[data-original]'),
+        document.querySelector('img[data-lazy-src]'),
+        document.querySelector('img[data-url]'),
+      ];
+      for (final candidate in candidates) {
+        if (candidate == null) continue;
+        final element = candidate;
+        for (final attribute in const [
+          'src',
+          'data-src',
+          'data-original',
+          'data-lazy-src',
+          'data-url',
+        ]) {
+          final value = element.attributes[attribute]?.trim();
+          if (value != null && value.isNotEmpty && value != 'about:blank') {
+            return _resolveImageUrl(pageUrl, value);
+          }
+        }
+      }
+    } catch (error) {
+      debugPrint('[ChapterImagePipeline] HTML image extraction fallback: $error');
+    }
+
+    // Last-resort fallback for malformed HTML that the DOM parser cannot
+    // recover. Accept either quote style and either attribute order.
+    final tagMatch = RegExp(r'<img\b[^>]*>', caseSensitive: false).allMatches(html);
+    for (final match in tagMatch) {
+      final tag = match.group(0) ?? '';
+      final isTarget = RegExp(r'''\bid\s*=\s*(["'])img\1''', caseSensitive: false)
+              .hasMatch(tag) ||
+          RegExp(r'''\b(?:data-src|data-original|data-lazy-src)\s*=''')
+              .hasMatch(tag);
+      if (!isTarget) continue;
+      final src = RegExp(r'''\b(?:src|data-src|data-original|data-lazy-src|data-url)\s*=\s*(["'])(.*?)\1''', caseSensitive: false)
+          .firstMatch(tag)
+          ?.group(2)
+          ?.trim();
+      if (src != null && src.isNotEmpty) {
+        return _resolveImageUrl(pageUrl, src);
+      }
+    }
+    return null;
+  }
+
+  String _resolveImageUrl(String pageUrl, String rawUrl) {
+    if (rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) return rawUrl;
+    try {
+      return Uri.parse(pageUrl).resolve(rawUrl).toString();
+    } catch (_) {
+      return rawUrl;
+    }
+  }
+
 }

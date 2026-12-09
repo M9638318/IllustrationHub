@@ -8,6 +8,25 @@ import 'package:comic_reader/domain/entities/entities.dart';
 /// Uses nhentai.to mirror (no Cloudflare) with zrocdn.xyz image CDN.
 /// All gallery images are embedded directly in the gallery page HTML.
 class NHentai extends MangaSource {
+  @override
+  DetailTagSearchMode get detailTagSearchMode =>
+      DetailTagSearchMode.perTagIntersection;
+
+  static const Map<String, String> _detailTagTerms = {
+    '日常': 'tag:\"slice of life\"',
+    '生活': 'tag:\"slice of life\"',
+    '搞笑': 'tag:comedy',
+    '喜剧': 'tag:comedy',
+    '喜劇': 'tag:comedy',
+  };
+
+  @override
+  bool supportsDetailTagSearchTerm(String tag) =>
+      _detailTagTerms.containsKey(tag.trim());
+
+  @override
+  String? detailTagQueryTerm(String tag) => _detailTagTerms[tag.trim()];
+
   static const String sourceId = 'nhentai';
   static const String _baseUrl = 'https://nhentai.to';
   static const String _imageCdn = 'https://zrocdn.xyz';

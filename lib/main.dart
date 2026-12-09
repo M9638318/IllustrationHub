@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'dart:io';
+
+import 'package:app_links/app_links.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -18,6 +21,8 @@ import 'package:comic_reader/presentation/common/login_dialog.dart';
 import 'package:comic_reader/app/router/app_router.dart';
 import 'package:comic_reader/core/update/app_update_service.dart';
 import 'package:comic_reader/presentation/common/app_update_dialog.dart';
+
+StreamSubscription<Uri>? _pixivOAuthLinkSubscription;
 
 /// Bypass SSL certificate verification for sites with problematic certs
 /// (e.g., manhuagui.com behind Cloudflare)
@@ -89,6 +94,9 @@ void main() async {
   final httpOverrides = MyHttpOverrides();
   HttpOverrides.global = httpOverrides;
   WidgetsFlutterBinding.ensureInitialized();
+  // Instantiate early so OAuth callbacks are retained even when Android
+  // cold-starts IllustrationHub from the external browser.
+  final appLinks = AppLinks();
 
   // Allow all orientations
   SystemChrome.setPreferredOrientations([
@@ -103,6 +111,30 @@ void main() async {
 
   // Register the HttpOverrides instance so settings can update it later
   GetIt.instance.registerSingleton<MyHttpOverrides>(httpOverrides);
+
+  // Install the Pixiv custom-scheme callback receiver before lengthy startup
+  // work. The PKCE verifier/state are loaded from secure storage so the login
+  // can finish after a process recreation or cold start.
+  final pixivAuth = GetIt.instance<PixivAuthService>();
+  await pixivAuth.restore();
+  _pixivOAuthLinkSubscription ??= appLinks.uriLinkStream.listen(
+    (uri) async {
+      try {
+        await pixivAuth.handleExternalOAuthCallback(uri);
+      } catch (_) {
+        // Never log callback URLs: they contain a short-lived authorization code.
+      }
+    },
+    onError: (Object _) {},
+  );
+  try {
+    final initialLink = await appLinks.getInitialLink();
+    if (initialLink != null) {
+      await pixivAuth.handleExternalOAuthCallback(initialLink);
+    }
+  } catch (_) {
+    // A missing/malformed launch URI must not prevent normal app startup.
+  }
 
   // Initialize download manager
   await GetIt.instance<DownloadManager>().init();

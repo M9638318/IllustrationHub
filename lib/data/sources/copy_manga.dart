@@ -7,6 +7,50 @@ import 'package:comic_reader/data/sources/manga_source.dart';
 import 'package:comic_reader/domain/entities/entities.dart';
 
 class CopyManga extends MangaSource {
+  @override
+  DetailTagSearchMode get detailTagSearchMode =>
+      DetailTagSearchMode.perTagIntersection;
+
+  @override
+  Map<String, String> get detailTagSearchFilters => const {'field': 'tags'};
+
+  static const Map<String, String> _detailTagThemeSlugs = {
+    '日常': 'shenghuo',
+    '生活': 'shenghuo',
+    '搞笑': 'huanlexiang',
+    '欢乐向': 'huanlexiang',
+    '歡樂向': 'huanlexiang',
+    '爱情': 'aiqing',
+    '愛情': 'aiqing',
+    '冒险': 'maoxian',
+    '冒險': 'maoxian',
+    '奇幻': 'qihuan',
+    '百合': 'baihe',
+    '校园': 'xiaoyuan',
+    '校園': 'xiaoyuan',
+    '科幻': 'kehuan',
+    '东方': 'dongfang',
+    '東方': 'dongfang',
+    '格斗': 'gedou',
+    '格鬥': 'gedou',
+    '耽美': 'danmei',
+    '悬疑': 'xuanyi',
+    '懸疑': 'xuanyi',
+    '其他': 'qita',
+    '热血': 'rexue',
+    '熱血': 'rexue',
+    '后宫': 'hougong',
+    '後宮': 'hougong',
+    '都市': 'dushi',
+    '武侠': 'wuxia',
+    '武俠': 'wuxia',
+    '玄幻': 'xuanhuan',
+  };
+
+  @override
+  bool supportsDetailTagSearchTerm(String tag) =>
+      _detailTagThemeSlugs.containsKey(tag.trim());
+
   static const String sourceId = 'copy';
   static const String _baseUrl = 'https://www.mangacopy.com';
   static const String _apiUrl = 'https://api.mangacopy.com/api/v3';
@@ -36,6 +80,10 @@ class CopyManga extends MangaSource {
 
   static const String _userAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36';
+
+  @override
+  String getMangaWebUrl(String mangaId) =>
+      '$_baseUrl/comic/$mangaId';
 
   @override
   String get id => sourceId;
@@ -175,6 +223,13 @@ class CopyManga extends MangaSource {
   @override
   FetchConfig prepareSearchFetch(
       String keyword, int page, Map<String, String> filters) {
+    if (filters['field'] == 'tags') {
+      final theme = _detailTagThemeSlugs[keyword.trim()];
+      if (theme == null) {
+        throw UnsupportedError('拷贝漫画不支持题材标签「$keyword」');
+      }
+      return prepareDiscoveryFetch(page, {'type': theme});
+    }
     return FetchConfig(
       url: '$_apiUrl/search/comic',
       headers: {

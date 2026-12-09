@@ -21,6 +21,25 @@ import 'package:comic_reader/domain/entities/entities.dart';
 ///   - Images:     https://{sub}.gold-usergeneratedcontent.net/{dir}/{path}.{ext}
 ///   - Thumbnails: https://tn.gold-usergeneratedcontent.net/...
 class Hitomi extends MangaSource {
+  @override
+  DetailTagSearchMode get detailTagSearchMode =>
+      DetailTagSearchMode.perTagIntersection;
+
+  static const Map<String, String> _detailTagTerms = {
+    '日常': 'slice of life',
+    '生活': 'slice of life',
+    '搞笑': 'comedy',
+    '喜剧': 'comedy',
+    '喜劇': 'comedy',
+  };
+
+  @override
+  bool supportsDetailTagSearchTerm(String tag) =>
+      _detailTagTerms.containsKey(tag.trim());
+
+  @override
+  String? detailTagQueryTerm(String tag) => _detailTagTerms[tag.trim()];
+
   static const String sourceId = 'hitomi';
 
   /// CDN domain used for API and static resources.
@@ -36,6 +55,10 @@ class Hitomi extends MangaSource {
   String? _ggB; // gg.b - path prefix
   // gg.s is always: /(..)(.)$/ → parseInt(m[2]+m[1], 16).toString(10)
   DateTime? _ggFetchedAt;
+
+  @override
+  String getMangaWebUrl(String mangaId) =>
+      'https://hitomi.la/galleries/$mangaId.html';
 
   @override
   String get id => sourceId;

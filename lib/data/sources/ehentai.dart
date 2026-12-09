@@ -10,6 +10,25 @@ import 'package:comic_reader/domain/entities/entities.dart';
 /// HTML-based gallery viewer. Uses paginated thumbnail approach
 /// with image page URLs stored as extras for lazy resolution.
 class EHentai extends MangaSource {
+  @override
+  DetailTagSearchMode get detailTagSearchMode =>
+      DetailTagSearchMode.perTagIntersection;
+
+  static const Map<String, String> _detailTagTerms = {
+    '日常': 'misc:\"slice of life\"',
+    '生活': 'misc:\"slice of life\"',
+    '搞笑': 'misc:comedy',
+    '喜剧': 'misc:comedy',
+    '喜劇': 'misc:comedy',
+  };
+
+  @override
+  bool supportsDetailTagSearchTerm(String tag) =>
+      _detailTagTerms.containsKey(tag.trim());
+
+  @override
+  String? detailTagQueryTerm(String tag) => _detailTagTerms[tag.trim()];
+
   static const String sourceId = 'ehentai';
   static const String _baseUrl = 'https://e-hentai.org';
 

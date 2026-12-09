@@ -8,9 +8,14 @@ import 'package:comic_reader/domain/entities/entities.dart';
 /// Read-only Danbooru adapter. It supports both individual posts and ordered
 /// multi-post pools using the documented Posts and Pools read APIs.
 class DanbooruSource extends MangaSource implements ArtworkAlbumSource {
+  @override
+  DetailTagSearchMode get detailTagSearchMode =>
+      DetailTagSearchMode.nativeAnd;
+
   static const String sourceId = 'danbooru';
   static const String _baseUrl = 'https://danbooru.donmai.us';
   final Map<String, List<String>> _poolPostIdsByWorkId = {};
+  String? _danbooruUserId;
   Future<void> _requestGate = Future<void>.value();
   DateTime? _lastRequestStartedAt;
 
@@ -60,12 +65,51 @@ class DanbooruSource extends MangaSource implements ArtworkAlbumSource {
 
   @override
   Set<WorkType> get supportedWorkTypes => const {WorkType.illustration};
+  /// Danbooru asks API clients to identify themselves with a unique User-Agent
+  /// containing the caller's Danbooru numeric user ID. The ID is configured
+  /// by the user in Settings; it is not an API key and is not secret.
+  String? get danbooruUserId => _danbooruUserId;
+
   @override
-  Map<String, String> get defaultHeaders => const {
+  String? get userAgent => defaultHeaders['User-Agent'];
+
+  @override
+  Map<String, String> get defaultHeaders => {
         'Accept': 'application/json',
         'Referer': 'https://danbooru.donmai.us/',
-        'User-Agent': 'IllustrationHub/0.2 (personal local reader)',
+        'User-Agent': _danbooruUserId == null
+            ? 'IllustrationHub/1.4.1 (Danbooru API client; user ID not configured)'
+            : 'IllustrationHub/1.4.1 (user #$_danbooruUserId)',
       };
+
+  /// Danbooru may serve a Cloudflare interstitial instead of JSON. Use the
+  /// shared on-device WebView session on native platforms so its JS challenge
+  /// and TLS fingerprint are consistent with subsequent API fetches.
+  @override
+  bool get needsCloudflare => true;
+
+  @override
+  bool get usesWebViewFetch => true;
+
+  @override
+  String? get cloudflareUrl => _baseUrl;
+
+  @override
+  void syncExtraData(Map<String, dynamic> data) {
+    final rawUserId = data['danbooruUserId'] ?? data['userId'];
+    if (rawUserId != null) {
+      final normalized = rawUserId.toString().trim();
+      _danbooruUserId = RegExp(r'^\d+$').hasMatch(normalized)
+          ? normalized
+          : null;
+    }
+
+    // Preserve cookies saved by the existing in-app verification WebView, but
+    // do not replace Danbooru's documented client-identifying User-Agent with
+    // the generic browser User-Agent captured from that page.
+    final safeData = Map<String, dynamic>.from(data)..remove('userAgent');
+    super.syncExtraData(safeData);
+  }
 
   @override
   List<FilterOption> get discoveryFilters => const [

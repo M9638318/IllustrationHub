@@ -25,6 +25,13 @@ import 'package:comic_reader/domain/entities/entities.dart';
 ///   chapters     GET  /api/comic/{id}/chapters                (all in one call)
 ///   images       GET  /api/comic/image/{cid}?page=&page_size=&image_source=
 class Manwaye extends MangaSource {
+  @override
+  DetailTagSearchMode get detailTagSearchMode =>
+      DetailTagSearchMode.perTagIntersection;
+
+  @override
+  Map<String, String> get detailTagSearchFilters => const {'field': 'tags'};
+
   static const String sourceId = 'manwaye';
   static const String _baseUrl = 'https://manwari.cc';
 
@@ -37,6 +44,10 @@ class Manwaye extends MangaSource {
   static const int _discoveryPageSize = 36;
   static const int _searchPageSize = 20;
   static const int _imagePageSize = 100;
+
+  @override
+  String getMangaWebUrl(String mangaId) =>
+      '$_baseUrl/comic/$mangaId';
 
   @override
   String get id => sourceId;

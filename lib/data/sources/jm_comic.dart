@@ -14,6 +14,10 @@ import 'package:comic_reader/domain/entities/entities.dart';
 /// Uses the mobile APP API which doesn't require Cloudflare bypass.
 /// Implements token-based auth and AES-ECB response decryption.
 class JmComic extends MangaSource {
+  @override
+  DetailTagSearchMode get detailTagSearchMode =>
+      DetailTagSearchMode.perTagIntersection;
+
   static const String sourceId = 'jmc';
 
   // APP API secrets (from jmcomic-crawler-python)
@@ -75,6 +79,10 @@ class JmComic extends MangaSource {
 
   String get _imageDomain =>
       _imageDomains[Random().nextInt(_imageDomains.length)];
+
+  @override
+  String getMangaWebUrl(String mangaId) =>
+      'https://18comic.vip/album/$mangaId';
 
   @override
   String get id => sourceId;

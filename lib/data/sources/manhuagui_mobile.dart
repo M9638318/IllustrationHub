@@ -12,6 +12,64 @@ import 'package:comic_reader/data/sources/manga_source.dart';
 import 'package:comic_reader/domain/entities/entities.dart';
 
 class ManhuaGuiMobile extends MangaSource {
+  @override
+  DetailTagSearchMode get detailTagSearchMode =>
+      DetailTagSearchMode.perTagIntersection;
+
+  @override
+  Map<String, String> get detailTagSearchFilters => const {'field': 'tags'};
+
+  static const Map<String, String> _detailTagCategorySlugs = {
+    '日常': 'shenghuo',
+    '生活': 'shenghuo',
+    '搞笑': 'gaoxiao',
+    '热血': 'rexue',
+    '冒险': 'maoxian',
+    '魔幻': 'mohuan',
+    '神鬼': 'shengui',
+    '萌系': 'mengxi',
+    '爱情': 'aiqing',
+    '科幻': 'kehuan',
+    '魔法': 'mofa',
+    '格斗': 'gedou',
+    '武侠': 'wuxia',
+    '机战': 'jizhan',
+    '战争': 'zhanzheng',
+    '竞技': 'jingji',
+    '体育': 'tiyu',
+    '校园': 'xiaoyuan',
+    '励志': 'lizhi',
+    '历史': 'lishi',
+    '伪娘': 'weiniang',
+    '宅男': 'zhainan',
+    '腐女': 'funv',
+    '耽美': 'danmei',
+    '百合': 'baihe',
+    '后宫': 'hougong',
+    '治愈': 'zhiyu',
+    '美食': 'meishi',
+    '推理': 'tuili',
+    '悬疑': 'xuanyi',
+    '恐怖': 'kongbu',
+    '四格': 'sige',
+    '职场': 'zhichang',
+    '侦探': 'zhentan',
+    '社会': 'shehui',
+    '音乐': 'yinyue',
+    '舞蹈': 'wudao',
+    '杂志': 'zazhi',
+    '黑道': 'heidao',
+    '日本': 'japan',
+    '港台': 'hongkong',
+    '欧美': 'europe',
+    '内地': 'china',
+    '韩国': 'korea',
+  };
+
+  @override
+  bool supportsDetailTagSearchTerm(String tag) =>
+      _detailTagCategorySlugs.containsKey(tag.trim());
+
   static const String sourceId = 'mhgm';
   static const String _baseUrl = 'https://m.manhuagui.com';
 
@@ -220,6 +278,17 @@ class ManhuaGuiMobile extends MangaSource {
   @override
   FetchConfig prepareSearchFetch(
       String keyword, int page, Map<String, String> filters) {
+    if (filters['field'] == 'tags') {
+      final category = _detailTagCategorySlugs[keyword.trim()];
+      if (category == null) {
+        throw UnsupportedError('漫画柜 mobile 不支持题材标签「$keyword」');
+      }
+      return prepareDiscoveryFetch(page, {
+        'type': category,
+        if ((filters['sort'] ?? '').isNotEmpty) 'sort': filters['sort']!,
+      });
+    }
+
     final sort = filters['sort'] ?? '';
     final sortSuffix = sort.isNotEmpty ? '_o$sort' : '';
 

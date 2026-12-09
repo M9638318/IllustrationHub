@@ -8,6 +8,15 @@ import 'package:comic_reader/domain/entities/entities.dart';
 /// Pixiv illustration adapter. Authentication is user-controlled PKCE OAuth;
 /// no Pixiv username or password is collected by IllustrationHub.
 class PixivSource extends MangaSource {
+  @override
+  DetailTagSearchMode get detailTagSearchMode =>
+      DetailTagSearchMode.nativeAnd;
+
+  @override
+  Map<String, String> get detailTagSearchFilters => const {
+    'target': 'partial_match_for_tags',
+  };
+
   static const String sourceId = 'pixiv';
   static const String _api = 'https://app-api.pixiv.net';
   static const String _web = 'https://www.pixiv.net';

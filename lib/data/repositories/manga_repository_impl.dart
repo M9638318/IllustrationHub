@@ -130,7 +130,8 @@ class MangaRepositoryImpl implements MangaRepository {
           source,
           () => albumSource.prepareArtworkImagesFetch(mangaId, detail, page: page),
         );
-        allImages.addAll(albumSource.parseArtworkImages(imageResponse.data, detail));
+        allImages.addAll(
+            albumSource.parseArtworkImages(imageResponse.data, detail));
       }
       if (detail.artworkPostIds.isNotEmpty) {
         final order = <String, int>{

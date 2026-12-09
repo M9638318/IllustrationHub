@@ -61,6 +61,10 @@ class Bazuo extends MangaSource {
   };
 
   @override
+  String getMangaWebUrl(String mangaId) =>
+      '$_appBase/?comic=${Uri.encodeQueryComponent(mangaId)}';
+
+  @override
   String get id => sourceId;
 
   @override

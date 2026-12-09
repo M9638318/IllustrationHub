@@ -3,6 +3,20 @@ import 'dart:typed_data';
 import 'package:comic_reader/core/models/fetch_config.dart';
 import 'package:comic_reader/domain/entities/entities.dart';
 
+
+/// How a source can perform the detail-page tag search.
+///
+/// `unsupported` is the safe default: a normal title/keyword endpoint must not
+/// be presented as a true tag search. `nativeAnd` means the source query syntax
+/// supports a multi-tag AND expression in one request. `perTagIntersection`
+/// means the source indexes tags, but each tag must be queried separately and
+/// the returned work IDs intersected by the search coordinator.
+enum DetailTagSearchMode {
+  unsupported,
+  nativeAnd,
+  perTagIntersection,
+}
+
 /// Abstract base class for all manga source plugins.
 /// Each plugin must implement prepare*/parse* method pairs.
 abstract class MangaSource {
@@ -35,6 +49,26 @@ abstract class MangaSource {
 
   /// Called before repository operations. Sources with expiring sessions may refresh here.
   Future<void> ensureReady() async {}
+
+  /// Tag-search capability used by detail-page tag chips.
+  /// The default is deliberately conservative; title-only sources must opt in.
+  DetailTagSearchMode get detailTagSearchMode =>
+      DetailTagSearchMode.unsupported;
+
+  /// Extra source-specific request filters for detail-page tag searches.
+  /// For example, some sites require explicitly selecting `field=tags`.
+  Map<String, String> get detailTagSearchFilters => const {};
+
+  /// Optional source-native query term for one canonical Chinese label.
+  /// Return null to use the normal dictionary / original-term path. This is
+  /// useful for sources whose tag index is English-only.
+  String? detailTagQueryTerm(String tag) => null;
+
+  /// Whether this source can represent one selected canonical tag in its
+  /// native tag/category index. Category-based adapters may support only a
+  /// finite set of mapped labels and override this method.
+  bool supportsDetailTagSearchTerm(String tag) =>
+      detailTagSearchMode != DetailTagSearchMode.unsupported;
 
   /// Content types provided by this source. Existing adapters default to manga;
   /// illustration adapters override this with `{WorkType.illustration}`.
@@ -255,6 +289,53 @@ abstract class MangaSource {
   /// Override this to return MULTIPLE images from a single resolved page
   /// (e.g. an AJAX endpoint that returns all chapter images at once).
   List<ChapterImage>? parseChapterImagePage(dynamic response) => null;
+
+  /// Returns a public, browser-readable URL for the work detail page.
+  ///
+  /// The default implementation reuses the detail-fetch URL only when it looks
+  /// like a normal GET webpage. API endpoints (JSON/JS/GraphQL, API hosts,
+  /// and POST requests) are deliberately rejected so they are never shared as
+  /// if they were public work pages. API-backed sources should override this
+  /// method with their real website route.
+  String? getMangaWebUrl(String mangaId) {
+    try {
+      final config = prepareMangaInfoFetch(mangaId);
+      if (config.method != HttpMethod.get) return null;
+
+      final uri = Uri.tryParse(config.url);
+      if (uri == null ||
+          !uri.hasScheme ||
+          (uri.scheme != 'http' && uri.scheme != 'https') ||
+          uri.host.isEmpty) {
+        return null;
+      }
+
+      final host = uri.host.toLowerCase();
+      final path = uri.path.toLowerCase();
+      if (host.contains('api.') ||
+          host.startsWith('api-') ||
+          path.contains('/api/') ||
+          path.contains('/graphql') ||
+          path.endsWith('.json') ||
+          path.endsWith('.js') ||
+          path.endsWith('.nozomi')) {
+        return null;
+      }
+
+      final query = <String, String>{
+        ...uri.queryParameters,
+      };
+      for (final entry in config.queryParameters?.entries ??
+          const <MapEntry<String, dynamic>>[]) {
+        final value = entry.value;
+        if (value == null || value is List || value is Map) continue;
+        query[entry.key] = value.toString();
+      }
+      return uri.replace(queryParameters: query.isEmpty ? null : query).toString();
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Get the web URL for reading a chapter in browser.
   /// Default implementation uses the URL from prepareChapterFetch.
