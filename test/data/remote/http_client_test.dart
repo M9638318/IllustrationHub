@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:comic_reader/core/models/fetch_config.dart';
 import 'package:comic_reader/data/remote/http_client.dart';
+import 'package:comic_reader/data/remote/cloudflare_interceptor.dart';
 import 'package:comic_reader/data/remote/webview_fetcher.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -336,6 +337,40 @@ void main() {
       // index 2 is url and index 4 is binary.
       expect(captured[2], 'https://example.com/img.png');
       expect(captured[4], true, reason: 'binary');
+    });
+
+    test('maps a Cloudflare challenge HTML page to CloudflareException', () async {
+      final fetcher = MockWebViewFetcher();
+      when(() => fetcher.isSupported).thenReturn(true);
+      stubFetch(
+        const WebViewFetchResult(
+          statusCode: 200,
+          body: '<html><head><title>Just a moment...</title></head></html>',
+          contentType: 'text/html; charset=utf-8',
+        ),
+        fetcher,
+      );
+
+      final client = HttpClient(dio: mockDio, webViewFetcher: fetcher);
+      await expectLater(
+        client.execute(FetchConfig(
+          url: 'https://danbooru.donmai.us/posts.json',
+          extra: {
+            'sourceId': 'danbooru',
+            'useWebViewFetch': true,
+            'cloudflareUrl': 'https://danbooru.donmai.us',
+          },
+        )),
+        throwsA(isA<DioException>().having(
+          (error) => error.error,
+          'error',
+          isA<CloudflareException>().having(
+            (error) => error.sourceId,
+            'sourceId',
+            'danbooru',
+          ),
+        )),
+      );
     });
 
     test('throws a badResponse DioException when the WebView status is outside 200-399',

@@ -2,7 +2,7 @@ import 'package:equatable/equatable.dart';
 import 'package:comic_reader/domain/entities/entities.dart';
 import 'search_filters.dart';
 
-enum SearchStatus { initial, loading, loaded, error, loadingMore }
+enum SearchStatus { initial, loading, loaded, error, unsupported, loadingMore }
 
 /// Client-side ordering for the currently loaded search results.
 enum SearchSortMode { relevance, views, likes, downloads, newest }

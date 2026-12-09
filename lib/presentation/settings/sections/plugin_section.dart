@@ -7,7 +7,11 @@ import 'package:comic_reader/app/router/routes.dart';
 import 'package:comic_reader/data/sources/source_registry.dart';
 import 'package:comic_reader/presentation/common/login_dialog.dart';
 import 'package:comic_reader/data/sources/pixiv.dart';
-import 'package:comic_reader/presentation/artwork/pixiv_login_screen.dart';
+import 'package:comic_reader/data/sources/danbooru.dart';
+import 'package:comic_reader/data/local/auth_store.dart';
+import 'package:comic_reader/data/auth/pixiv_auth_service.dart';
+import 'package:comic_reader/presentation/artwork/pixiv_account_screen.dart';
+import 'package:comic_reader/presentation/artwork/danbooru_account_screen.dart';
 import '../bloc/settings_cubit.dart';
 import '../bloc/settings_state.dart';
 import 'section_widgets.dart';
@@ -27,8 +31,22 @@ class PluginSection extends StatelessWidget {
         buildSettingsSectionHeader('插件管理'),
         ...state.visiblePlugins.map((plugin) {
           final enabled = !state.disabledSources.contains(plugin.id);
-          final pixivLoggedIn = plugin.id == 'pixiv' &&
-              GetIt.instance<SourceRegistry>().get('pixiv')?.isAuthenticated == true;
+          final pixivAuth = plugin.id == 'pixiv'
+              ? GetIt.instance<PixivAuthService>()
+              : null;
+          final pixivLoggedIn = pixivAuth?.isAuthenticated == true;
+          final pixivCookieSaved = pixivAuth?.hasWebCookie == true;
+          final danbooruExtra = plugin.id == DanbooruSource.sourceId
+              ? GetIt.instance<AuthStore>()
+                  .getExtra(DanbooruSource.sourceId)
+              : null;
+          final danbooruUserId =
+              danbooruExtra?['danbooruUserId']?.toString();
+          final danbooruCookieSaved = plugin.id == DanbooruSource.sourceId &&
+              (GetIt.instance<AuthStore>()
+                      .getCookie(DanbooruSource.sourceId)
+                      ?.isNotEmpty ==
+                  true);
           return ListTile(
             title: Row(
               children: [
@@ -47,7 +65,9 @@ class PluginSection extends StatelessWidget {
               ],
             ),
             subtitle: Text(
-              '${plugin.description ?? ''} • 评分: ${plugin.score.toStringAsFixed(1)}',
+              '${plugin.description ?? ''} • 评分: ${plugin.score.toStringAsFixed(1)}'
+              '${plugin.id == 'pixiv' ? ' • OAuth: ${pixivLoggedIn ? '已授权' : '未授权'} • Cookie: ${pixivCookieSaved ? '已保存' : '未配置'}' : ''}'
+              '${plugin.id == 'danbooru' ? ' • 用户 ID: ${danbooruUserId == null || danbooruUserId.isEmpty ? '未配置' : danbooruUserId} • 网页会话: ${danbooruCookieSaved ? '已保存' : '未配置'}' : ''}',
             ),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
@@ -58,8 +78,10 @@ class PluginSection extends StatelessWidget {
                     icon: const Icon(Icons.verified_user_outlined, size: 18),
                     label: Text(
                       plugin.id == 'pixiv'
-                          ? (pixivLoggedIn ? '重新授权' : '登录')
-                          : '验证',
+                          ? '登录管理'
+                          : plugin.id == 'danbooru'
+                              ? 'API 设置'
+                              : '验证',
                     ),
                     style: TextButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -83,14 +105,15 @@ void _navigateToVerify(BuildContext context, String sourceId) async {
   final registry = GetIt.instance<SourceRegistry>();
   final source = registry.get(sourceId);
   if (source is PixivSource) {
-    final result = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => const PixivLoginScreen()),
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const PixivAccountScreen()),
     );
-    if (result == true && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Pixiv 登录成功，授权令牌已安全保存')),
-      );
-    }
+    return;
+  }
+  if (source is DanbooruSource) {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => const DanbooruAccountScreen()),
+    );
     return;
   }
   if (source != null && source.requiresLogin) {

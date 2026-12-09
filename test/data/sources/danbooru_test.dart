@@ -30,6 +30,31 @@ void main() {
       expect(source.isAdult, isTrue);
     });
 
+    test('identifies the API client with configured Danbooru user ID', () {
+      expect(source.defaultHeaders['User-Agent'], contains('IllustrationHub/1.4.1'));
+      source.syncExtraData({'danbooruUserId': '123456'});
+      expect(source.defaultHeaders['User-Agent'],
+          'IllustrationHub/1.4.1 (user #123456)');
+      expect(source.userAgent, 'IllustrationHub/1.4.1 (user #123456)');
+      // A generic browser UA captured by the verification WebView must not
+      // replace Danbooru's API client identification header.
+      source.syncExtraData({
+        'userAgent': 'Mozilla/5.0 (Android) Chrome/120.0',
+        'cookie': 'cf_clearance=test-value',
+      });
+      expect(source.defaultHeaders['User-Agent'],
+          'IllustrationHub/1.4.1 (user #123456)');
+      expect(source.extraHeaders['Cookie'], 'cf_clearance=test-value');
+    });
+
+    test('rejects malformed Danbooru user IDs and enables native WebView fetch', () {
+      source.syncExtraData({'danbooruUserId': 'abc'});
+      expect(source.danbooruUserId, isNull);
+      expect(source.needsCloudflare, isTrue);
+      expect(source.usesWebViewFetch, isTrue);
+      expect(source.cloudflareUrl, 'https://danbooru.donmai.us');
+    });
+
     test('registry can filter sources by supported work type', () {
       final registry = SourceRegistry()..register(source);
       registry.setAdultUnlocked(true);

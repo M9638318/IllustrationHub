@@ -383,9 +383,14 @@ class _HomeViewState extends State<_HomeView> {
     final hasNewUpdate = state.hasUpdate(manga.sourceId, manga.id);
     final key = '${manga.sourceId}_${manga.id}';
     final isSelected = state.selectedKeys.contains(key);
-    final sourceName = GetIt.instance<SourceRegistry>()
-        .get(manga.sourceId)
-        ?.shortName;
+    final source = GetIt.instance<SourceRegistry>().get(manga.sourceId);
+    final shortSourceName = source?.shortName.trim();
+    final fullSourceName = source?.name.trim();
+    final sourceName = (shortSourceName != null && shortSourceName.isNotEmpty)
+        ? shortSourceName
+        : (fullSourceName != null && fullSourceName.isNotEmpty
+            ? fullSourceName
+            : manga.sourceId);
 
     return GestureDetector(
       onTap: () async {
@@ -535,16 +540,42 @@ class _HomeViewState extends State<_HomeView> {
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.bodySmall,
           ),
-          if (sourceName != null)
-            Text(
-              sourceName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: Colors.grey,
-                fontSize: 10,
+          const SizedBox(height: 3),
+          Tooltip(
+            message: fullSourceName != null && fullSourceName.isNotEmpty
+                ? fullSourceName
+                : manga.sourceId,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.secondaryContainer.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.public, size: 10,
+                        color: Theme.of(context).colorScheme.onSecondaryContainer),
+                    const SizedBox(width: 3),
+                    Flexible(
+                      child: Text(
+                        sourceName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSecondaryContainer,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
+          ),
         ],
       ),
     );

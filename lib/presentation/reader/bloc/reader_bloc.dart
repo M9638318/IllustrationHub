@@ -187,6 +187,18 @@ class ReaderBloc extends Bloc<ReaderEvent, ReaderState> {
 
       _chapterStreamSubscription = stream.listen(
         (result) {
+          if (result.chapter.images.isEmpty) {
+            // A parser can return an empty ChapterResult when a site responds
+            // with a login/challenge page or when its markup/API has changed.
+            // Do not transition the reader to `loaded` until at least one
+            // image has actually been extracted; otherwise the UI reports a
+            // misleading generic "image parse" state as if loading succeeded.
+            debugPrint(
+              '[ReaderBloc] Empty chapter batch: source=${event.sourceId} '
+              'manga=${event.mangaId} chapter=${event.chapterId}',
+            );
+            return;
+          }
           add(ImagesUpdated(
             images: result.chapter.images,
             isComplete: false,
@@ -194,7 +206,11 @@ class ReaderBloc extends Bloc<ReaderEvent, ReaderState> {
           ));
         },
         onDone: () {
-          add(const ImagesUpdated(images: [], isComplete: true));
+          add(const ImagesUpdated(
+            images: [],
+            isComplete: true,
+            errorMessage: '没有从来源网站解析到章节图片。请检查该来源是否需要登录、章节是否跳转到外部网站，或稍后重试。',
+          ));
         },
         onError: (e, stack) {
           debugPrint('[ReaderBloc] Stream error: $e');

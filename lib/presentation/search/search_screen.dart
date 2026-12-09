@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -11,39 +12,57 @@ import 'package:comic_reader/data/local/work_group_store.dart';
 import 'package:comic_reader/data/local/settings_store.dart';
 import 'package:comic_reader/data/local/tag_dictionary_store.dart';
 import 'package:comic_reader/presentation/common/manga_cover_image.dart';
+import 'package:comic_reader/presentation/common/cloudflare_dialog.dart';
+import 'package:comic_reader/presentation/artwork/danbooru_account_screen.dart';
 import 'package:comic_reader/app/router/routes.dart';
 import 'bloc/search_cubit.dart';
 import 'bloc/search_state.dart';
 import 'bloc/search_filters.dart';
 
 class SearchScreen extends StatelessWidget {
-  const SearchScreen({super.key});
+  final List<String> initialTags;
+
+  const SearchScreen({super.key, this.initialTags = const []});
 
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
-      create: (_) => SearchCubit(
-        repository: GetIt.instance<MangaRepository>(),
-        registry: GetIt.instance<SourceRegistry>(),
-        aiService: GetIt.instance<AiService>(),
-        workGroupStore: GetIt.instance<WorkGroupStore>(),
-        settingsStore: GetIt.instance<SettingsStore>(),
-        tagDictionaryStore: GetIt.instance<TagDictionaryStore>(),
-      )..init(),
-      child: const _SearchView(),
+      create: (_) {
+        final cubit = SearchCubit(
+          repository: GetIt.instance<MangaRepository>(),
+          registry: GetIt.instance<SourceRegistry>(),
+          aiService: GetIt.instance<AiService>(),
+          workGroupStore: GetIt.instance<WorkGroupStore>(),
+          settingsStore: GetIt.instance<SettingsStore>(),
+          tagDictionaryStore: GetIt.instance<TagDictionaryStore>(),
+        )..init();
+        if (initialTags.isNotEmpty) {
+          unawaited(cubit.searchByTags(initialTags));
+        }
+        return cubit;
+      },
+      child: _SearchView(initialTags: initialTags),
     );
   }
 }
 
 class _SearchView extends StatefulWidget {
-  const _SearchView();
+  final List<String> initialTags;
+
+  const _SearchView({required this.initialTags});
 
   @override
   State<_SearchView> createState() => _SearchViewState();
 }
 
 class _SearchViewState extends State<_SearchView> {
-  final _controller = TextEditingController();
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialTags.join(', '));
+  }
 
   @override
   void dispose() {
@@ -125,6 +144,42 @@ class _SearchViewState extends State<_SearchView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (state.filters.requiredTags.isNotEmpty) ...[
+                      Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.25),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              state.filters.requiredTags.length > 1
+                                  ? '多标签 AND 搜索：作品必须同时包含以下全部标签'
+                                  : '标签搜索：作品必须包含此标签',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                            ),
+                            const SizedBox(height: 5),
+                            Wrap(
+                              spacing: 5,
+                              runSpacing: 4,
+                              children: state.filters.requiredTags.map((tag) => Chip(
+                                label: Text(tag, style: const TextStyle(fontSize: 10)),
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                padding: EdgeInsets.zero,
+                              )).toList(growable: false),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     Row(
                       children: [
                         _ModeToggle(
@@ -619,8 +674,75 @@ class _SingleSourceResultsState extends State<_SingleSourceResults> {
         if (state.status == SearchStatus.loading) {
           return const Center(child: CircularProgressIndicator());
         }
+        if (state.status == SearchStatus.unsupported) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                state.errorMessage ?? '此来源暂不支持标签搜索',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.grey),
+              ),
+            ),
+          );
+        }
         if (state.status == SearchStatus.error) {
-          return Center(child: Text(state.errorMessage ?? '搜索失败'));
+          final isCloudflare = state.errorMessage?.contains('Cloudflare') == true;
+          final source = context.read<SearchCubit>().registry.get(state.sourceId);
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    isCloudflare ? Icons.shield_outlined : Icons.error_outline,
+                    size: 42,
+                    color: isCloudflare ? Colors.orange : Theme.of(context).colorScheme.error,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    state.errorMessage ?? '搜索失败',
+                    textAlign: TextAlign.center,
+                  ),
+                  if (isCloudflare) ...[
+                    const SizedBox(height: 14),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        final opened = await showCloudflareDialog(
+                          context,
+                          sourceId: state.sourceId,
+                          sourceName: source?.name,
+                        );
+                        if (opened && context.mounted) {
+                          await context.read<SearchCubit>().refresh();
+                        }
+                      },
+                      icon: const Icon(Icons.verified_user_outlined),
+                      label: const Text('去验证并重试'),
+                    ),
+                    if (state.sourceId == 'danbooru') ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          await Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => const DanbooruAccountScreen(),
+                            ),
+                          );
+                          if (context.mounted) {
+                            await context.read<SearchCubit>().refresh();
+                          }
+                        },
+                        icon: const Icon(Icons.settings_outlined),
+                        label: const Text('配置 Danbooru 用户 ID / 验证设置'),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          );
         }
         if (state.results.isEmpty) {
           return Center(
@@ -751,6 +873,11 @@ class _SourceGroup extends StatelessWidget {
                 Text(
                   '${slice.results.length} 条',
                   style: const TextStyle(fontSize: 11, color: Colors.grey),
+                )
+              else if (slice.status == SearchStatus.unsupported)
+                const Text(
+                  '不支持标签搜索',
+                  style: TextStyle(fontSize: 11, color: Colors.grey),
                 ),
               const Spacer(),
               if (slice.status == SearchStatus.error)
@@ -768,12 +895,43 @@ class _SourceGroup extends StatelessWidget {
           ),
         ),
         // Source body
-        if (slice.status == SearchStatus.error)
+        if (slice.status == SearchStatus.unsupported)
           Padding(
             padding: const EdgeInsets.all(12),
             child: Text(
-              slice.errorMessage ?? '加载失败',
-              style: const TextStyle(fontSize: 12, color: Colors.red),
+              slice.errorMessage ?? '此来源暂不支持标签 AND 搜索',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+          )
+        else if (slice.status == SearchStatus.error)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  slice.errorMessage ?? '加载失败',
+                  style: const TextStyle(fontSize: 12, color: Colors.red),
+                ),
+                if (slice.errorMessage?.contains('Cloudflare') == true)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () async {
+                        final opened = await showCloudflareDialog(
+                          context,
+                          sourceId: slice.sourceId,
+                          sourceName: sourceName,
+                        );
+                        if (opened && context.mounted) {
+                          await cubit.retrySource(slice.sourceId);
+                        }
+                      },
+                      icon: const Icon(Icons.verified_user_outlined, size: 16),
+                      label: const Text('去验证并重试'),
+                    ),
+                  ),
+              ],
             ),
           )
         else if (slice.status == SearchStatus.loaded && slice.results.isEmpty)

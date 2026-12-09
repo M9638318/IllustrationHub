@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:go_router/go_router.dart';
 import 'package:get_it/get_it.dart';
+import 'package:go_router/go_router.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:comic_reader/domain/entities/entities.dart';
 import 'package:comic_reader/domain/repositories/manga_repository.dart';
 import 'package:comic_reader/data/local/favorites_store.dart';
@@ -150,6 +153,11 @@ class _DetailView extends StatelessWidget {
       pinned: true,
       actions: [
         IconButton(
+          icon: const Icon(Icons.share_outlined),
+          tooltip: '分享作品',
+          onPressed: () => _showWorkShareSheet(context, manga),
+        ),
+        IconButton(
           icon: Icon(
             isFavorite ? Icons.favorite : Icons.favorite_border,
             color: isFavorite ? Colors.red : null,
@@ -183,6 +191,151 @@ class _DetailView extends StatelessWidget {
     );
   }
 
+  String? _resolveWorkShareUrl(MangaDetail manga) {
+    final raw = manga.sourceUrl?.trim();
+    final source = GetIt.instance<SourceRegistry>().get(manga.sourceId);
+    final candidate = (raw != null && raw.isNotEmpty)
+        ? raw
+        : source?.getMangaWebUrl(manga.id);
+    if (candidate == null || candidate.trim().isEmpty) return null;
+
+    var uri = Uri.tryParse(candidate.trim());
+    if (uri == null) return null;
+    if (!uri.hasScheme && candidate.startsWith('//')) {
+      uri = Uri.tryParse('https:$candidate');
+    } else if (!uri.hasScheme && source?.href != null) {
+      final base = Uri.tryParse(source!.href!);
+      if (base != null) uri = base.resolveUri(uri);
+    }
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      return null;
+    }
+    return uri.toString();
+  }
+
+  void _showWorkShareSheet(BuildContext context, MangaDetail manga) {
+    final shareUrl = _resolveWorkShareUrl(manga);
+    final uri = shareUrl == null ? null : Uri.tryParse(shareUrl);
+
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('分享作品', style: Theme.of(sheetContext).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text(
+                manga.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(sheetContext).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(sheetContext).colorScheme.onSurfaceVariant,
+                    ),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.share_outlined),
+                title: const Text('分享到其他应用'),
+                subtitle: const Text('打开系统分享面板，可选择微信等已安装应用'),
+                enabled: shareUrl != null,
+                onTap: shareUrl == null
+                    ? null
+                    : () async {
+                        Navigator.of(sheetContext).pop();
+                        try {
+                          await Share.share(shareUrl, subject: manga.title);
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('系统分享暂不可用，请使用复制链接'),
+                              ),
+                            );
+                          }
+                        }
+                      },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.copy_outlined),
+                title: const Text('复制链接'),
+                enabled: shareUrl != null,
+                onTap: shareUrl == null
+                    ? null
+                    : () async {
+                        try {
+                          await Clipboard.setData(ClipboardData(text: shareUrl));
+                          if (sheetContext.mounted) {
+                            Navigator.of(sheetContext).pop();
+                          }
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('作品链接已复制')),
+                            );
+                          }
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('复制失败，请重试')),
+                            );
+                          }
+                        }
+                      },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.open_in_browser_outlined),
+                title: const Text('在浏览器打开'),
+                subtitle: const Text('使用系统默认浏览器打开作品网页'),
+                enabled: uri != null,
+                onTap: uri == null
+                    ? null
+                    : () async {
+                        Navigator.of(sheetContext).pop();
+                        try {
+                          final opened = await launchUrl(
+                            uri,
+                            mode: LaunchMode.externalApplication,
+                          );
+                          if (!opened && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('无法打开作品网页')),
+                            );
+                          }
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('无法打开作品网页')),
+                            );
+                          }
+                        }
+                      },
+              ),
+              if (shareUrl == null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, bottom: 4),
+                  child: Text(
+                    '当前来源没有提供可确认的作品网页链接，暂时无法分享或在浏览器打开。',
+                    style: Theme.of(sheetContext).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(sheetContext).colorScheme.error,
+                        ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildInfo(BuildContext context, MangaDetail manga) {
     return SliverToBoxAdapter(
       child: Padding(
@@ -195,26 +348,26 @@ class _DetailView extends StatelessWidget {
                 if (manga.author.isNotEmpty) ...[
                   const Icon(Icons.person, size: 14, color: Colors.grey),
                   const SizedBox(width: 4),
-                  Text(manga.author, style: Theme.of(context).textTheme.bodySmall),
-                  const SizedBox(width: 16),
+                  Flexible(
+                    child: Text(
+                      manga.author,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
                 ],
-                if (manga.workType == WorkType.manga)
+                _WorkSourceBadge(sourceId: manga.sourceId, compact: true),
+                if (manga.workType == WorkType.manga) ...[
+                  const SizedBox(width: 8),
                   _StatusBadge(status: manga.status),
+                ],
               ],
             ),
             const SizedBox(height: 8),
             if (manga.tags.isNotEmpty)
-              Wrap(
-                spacing: 6,
-                runSpacing: 4,
-                children: manga.tags
-                    .map((tag) => Chip(
-                          label: Text(TagNormalizer.normalize(tag), style: const TextStyle(fontSize: 11)),
-                          visualDensity: VisualDensity.compact,
-                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ))
-                    .toList(),
-              ),
+              _InteractiveTagSection(tags: manga.tags),
             if (manga.description != null) ...[
               const SizedBox(height: 12),
               Text(
@@ -1131,3 +1284,209 @@ class _SourceChip extends StatelessWidget {
   }
 }
 
+
+
+/// Interactive tag cloud used on the work detail page.
+/// A normal tap immediately searches one tag. Long-pressing a tag enters
+/// multi-select mode; the user can then tap additional tags and search for
+/// works that contain every selected tag.
+class _InteractiveTagSection extends StatefulWidget {
+  final List<String> tags;
+
+  const _InteractiveTagSection({required this.tags});
+
+  @override
+  State<_InteractiveTagSection> createState() => _InteractiveTagSectionState();
+}
+
+class _InteractiveTagSectionState extends State<_InteractiveTagSection> {
+  final Set<String> _selectedTags = <String>{};
+  bool _selectionMode = false;
+
+  void _openTagSearch(List<String> tags) {
+    final selected = tags
+        .map(TagNormalizer.canonicalOrOriginal)
+        .where((tag) => tag.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    if (selected.isEmpty) return;
+    context.push(AppRoutes.search, extra: selected);
+  }
+
+  void _handleTap(String tag) {
+    if (!_selectionMode) {
+      _openTagSearch([tag]);
+      return;
+    }
+    setState(() {
+      if (!_selectedTags.add(tag)) _selectedTags.remove(tag);
+    });
+  }
+
+  void _handleLongPress(String tag) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _selectionMode = true;
+      if (!_selectedTags.add(tag)) _selectedTags.remove(tag);
+    });
+  }
+
+  void _cancelSelection() {
+    setState(() {
+      _selectionMode = false;
+      _selectedTags.clear();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final uniqueTags = widget.tags
+        .map((tag) => tag.trim())
+        .where((tag) => tag.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_selectionMode)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '已选择 ${_selectedTags.length} 个标签 · 结果必须同时包含全部标签',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _cancelSelection,
+                  child: const Text('取消'),
+                ),
+                FilledButton.tonal(
+                  onPressed: _selectedTags.isEmpty
+                      ? null
+                      : () => _openTagSearch(_selectedTags.toList()),
+                  child: const Text('搜索'),
+                ),
+              ],
+            ),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(
+              '标签 · 点按搜索，长按可多选',
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+          ),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: uniqueTags.map((tag) {
+            final selected = _selectedTags.contains(tag);
+            final label = TagNormalizer.canonicalOrOriginal(tag);
+            final colors = Theme.of(context).colorScheme;
+            return Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => _handleTap(tag),
+                onLongPress: () => _handleLongPress(tag),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? colors.primaryContainer
+                        : colors.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: selected ? colors.primary : colors.outlineVariant,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (selected) ...[
+                        Icon(Icons.check, size: 13, color: colors.onPrimaryContainer),
+                        const SizedBox(width: 4),
+                      ],
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: selected ? colors.onPrimaryContainer : null,
+                          fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }).toList(growable: false),
+        ),
+      ],
+    );
+  }
+}
+
+/// Makes the provenance of a work explicit. The sourceId is persisted with
+/// every favorite, so the label remains available even if a source plugin is
+/// temporarily unavailable or renamed.
+class _WorkSourceBadge extends StatelessWidget {
+  final String sourceId;
+  final bool compact;
+
+  const _WorkSourceBadge({required this.sourceId, this.compact = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final source = GetIt.instance<SourceRegistry>().get(sourceId);
+    final fullName = source?.name.trim();
+    final shortName = source?.shortName.trim();
+    final label = (shortName != null && shortName.isNotEmpty)
+        ? shortName
+        : (fullName != null && fullName.isNotEmpty ? fullName : sourceId);
+    final colors = Theme.of(context).colorScheme;
+
+    return Tooltip(
+      message: fullName != null && fullName.isNotEmpty ? fullName : sourceId,
+      child: Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 6 : 7,
+          vertical: compact ? 2 : 3,
+        ),
+        decoration: BoxDecoration(
+          color: colors.secondaryContainer.withValues(alpha: 0.65),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.55)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.public, size: compact ? 11 : 12, color: colors.onSecondaryContainer),
+            const SizedBox(width: 3),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: compact ? 9 : 10,
+                color: colors.onSecondaryContainer,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

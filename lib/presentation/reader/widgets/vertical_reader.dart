@@ -29,8 +29,14 @@ import 'reader_translation_overlay_painter.dart';
 class VerticalReader extends StatefulWidget {
   final List<ChapterImage> images;
   final int initialPage;
+  final ScrollController? scrollController;
 
-  const VerticalReader({super.key, required this.images, this.initialPage = 0});
+  const VerticalReader({
+    super.key,
+    required this.images,
+    this.initialPage = 0,
+    this.scrollController,
+  });
 
   @override
   State<VerticalReader> createState() => _VerticalReaderState();
@@ -38,6 +44,7 @@ class VerticalReader extends StatefulWidget {
 
 class _VerticalReaderState extends State<VerticalReader> {
   late final ScrollController _scrollController;
+  late final bool _ownsScrollController;
   final GlobalKey _viewportKey = GlobalKey();
 
   /// Render keys for currently/previously mounted list items. The map is
@@ -56,6 +63,7 @@ class _VerticalReaderState extends State<VerticalReader> {
   bool _isRestoringLayout = false;
   bool _rememberAnchorScheduled = false;
   bool _anchorCorrectionScheduled = false;
+  bool _scrollFrameScheduled = false;
 
   int? _stableAnchorIndex;
   double? _stableAnchorTop;
@@ -68,7 +76,8 @@ class _VerticalReaderState extends State<VerticalReader> {
   @override
   void initState() {
     super.initState();
-    _scrollController = ScrollController();
+    _ownsScrollController = widget.scrollController == null;
+    _scrollController = widget.scrollController ?? ScrollController();
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -132,7 +141,7 @@ class _VerticalReaderState extends State<VerticalReader> {
   @override
   void dispose() {
     _scrollController.removeListener(_onScroll);
-    _scrollController.dispose();
+    if (_ownsScrollController) _scrollController.dispose();
     super.dispose();
   }
 
@@ -222,45 +231,65 @@ class _VerticalReaderState extends State<VerticalReader> {
     );
   }
 
-  int? _visiblePageAtAnchor() => _captureAnchorInfo()?.index;
-
+  /// Coalesce high-frequency ScrollController notifications into one geometry
+  /// pass per rendered frame. The old listener walked every mounted page key,
+  /// converted each RenderBox to global coordinates, and scheduled follow-up
+  /// anchor work for every pointer update. On fast Android devices that meant
+  /// doing the same work several times before a single frame was painted.
   void _onScroll() {
-    if (!_scrollController.hasClients || widget.images.isEmpty) return;
+    if (!_scrollController.hasClients || _scrollFrameScheduled) return;
+    _scrollFrameScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollFrameScheduled = false;
+      if (!mounted || !_scrollController.hasClients || widget.images.isEmpty) {
+        return;
+      }
+      _processScrollFrame();
+    });
+  }
 
+  void _processScrollFrame() {
     final position = _scrollController.position;
     final currentOffset = position.pixels;
-    if (!_isSeeking && !_isRestoringLayout) {
-      final delta = currentOffset - _lastScrollOffset;
-      if (delta.abs() > 0.5) {
-        _scrollDirection = delta > 0 ? 1 : -1;
-      }
-      _lastScrollOffset = currentOffset;
+    final delta = currentOffset - _lastScrollOffset;
+    if (delta.abs() > 0.5) {
+      _scrollDirection = delta > 0 ? 1 : -1;
+    }
+    _lastScrollOffset = currentOffset;
 
-      final page = _visiblePageAtAnchor();
-      if (page != null) {
-        final bloc = context.read<ReaderBloc>();
-        final pageChanged = page != _lastKnownPage;
-        if (pageChanged) {
-          _lastKnownPage = page;
-          bloc.add(PageChanged(page));
-          if (bloc.state.translationEnabled) {
-            bloc.add(TranslatePageRequested(pageIndex: page));
-          }
+    if (_isSeeking || _isRestoringLayout) return;
+
+    // Capture once and reuse the same visible-page geometry for progress,
+    // translation scheduling, and the stable layout anchor.
+    final anchor = _captureAnchorInfo();
+    if (anchor != null) {
+      final page = anchor.index;
+      final bloc = context.read<ReaderBloc>();
+      final pageChanged = page != _lastKnownPage;
+      if (pageChanged) {
+        _lastKnownPage = page;
+        bloc.add(PageChanged(page));
+        if (bloc.state.translationEnabled) {
+          bloc.add(TranslatePageRequested(pageIndex: page));
         }
-        _prefetchWindow(page);
         _prunePageKeys(page);
       }
+      // A slider seek can set _lastKnownPage before the next scroll callback;
+      // keep prefetch independent from the page-change notification itself.
+      _prefetchWindow(page);
+
+      _stableAnchorIndex = anchor.index;
+      _stableAnchorTop = anchor.topWithinViewport;
 
       // Do not infer chapter completion from scroll offset alone. A mistaken
-      // page index or temporary placeholder shrink used to make this trigger
-      // while the reader was still near the beginning of a chapter.
+      // page index or temporary placeholder shrink used to trigger this near
+      // the beginning of a chapter.
       final currentPage = _lastKnownPage;
       final viewportHeight = position.viewportDimension;
       if (currentPage != null &&
           currentPage >= widget.images.length - 2 &&
           _scrollDirection >= 0 &&
           position.extentAfter <= viewportHeight * 0.8) {
-        final bloc = context.read<ReaderBloc>();
         if (!bloc.state.isProgressiveLoading &&
             !bloc.state.isAppendingNext &&
             bloc.state.canAppendNext) {
@@ -268,8 +297,6 @@ class _VerticalReaderState extends State<VerticalReader> {
         }
       }
     }
-
-    _rememberAnchorAfterFrame();
   }
 
   /// Keep the active render-key window bounded for very long chapters. Old
@@ -562,8 +589,7 @@ class _VerticalReaderState extends State<VerticalReader> {
           child: BlocBuilder<ReaderBloc, ReaderState>(
             buildWhen: (previous, current) =>
                 previous.isAppendingNext != current.isAppendingNext ||
-                previous.images != current.images ||
-                previous.pageTranslations != current.pageTranslations,
+                previous.images != current.images,
             builder: (context, state) {
               return NotificationListener<SizeChangedLayoutNotification>(
                 onNotification: _onPageSizeChanged,
@@ -581,56 +607,77 @@ class _VerticalReaderState extends State<VerticalReader> {
                           child: Center(child: CircularProgressIndicator()),
                         );
                       }
-                      final info = state.pageTranslations[index] ??
-                          PageTranslationInfo.idle;
                       return KeyedSubtree(
                         key: _keyForPage(index),
                         child: SizeChangedLayoutNotifier(
-                          child: SizedBox(
-                            width: double.infinity,
-                            child: Stack(
-                              children: [
-                                MangaImage(
-                                  image: widget.images[index],
-                                  fit: BoxFit.fitWidth,
-                                  disableGesture: true,
-                                  sourceId: state.sourceId,
-                                  mangaId: state.mangaId,
-                                  chapterId: state.chapterId,
-                                  imageIndex: index,
-                                ),
-                                if (info.status == PageTranslationStatus.done &&
-                                    info.translation != null &&
-                                    info.imageSize != null)
-                                  Positioned.fill(
-                                    child: IgnorePointer(
-                                      child: CustomPaint(
-                                        painter: ReaderTranslationOverlayPainter(
-                                          imageSize: info.imageSize!,
-                                          regions: info.translation!.regions,
-                                        ),
-                                      ),
+                          child: RepaintBoundary(
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: Stack(
+                                children: [
+                                  MangaImage(
+                                    image: widget.images[index],
+                                    fit: BoxFit.fitWidth,
+                                    disableGesture: true,
+                                    sourceId: state.sourceId,
+                                    mangaId: state.mangaId,
+                                    chapterId: state.chapterId,
+                                    imageIndex: index,
+                                  ),
+                                  BlocSelector<
+                                    ReaderBloc,
+                                    ReaderState,
+                                    ({PageTranslationInfo info, bool enabled})
+                                  >(
+                                    selector: (readerState) => (
+                                      info: readerState.pageTranslations[index] ??
+                                          PageTranslationInfo.idle,
+                                      enabled: readerState.translationEnabled,
                                     ),
+                                    builder: (context, selection) {
+                                      if (!selection.enabled) {
+                                        return const SizedBox.shrink();
+                                      }
+                                      final info = selection.info;
+                                      if (info.status == PageTranslationStatus.done &&
+                                          info.translation != null &&
+                                          info.imageSize != null) {
+                                        return Positioned.fill(
+                                          child: IgnorePointer(
+                                            child: CustomPaint(
+                                              painter: ReaderTranslationOverlayPainter(
+                                                imageSize: info.imageSize!,
+                                                regions: info.translation!.regions,
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                      if (info.status == PageTranslationStatus.loading) {
+                                        return const Positioned(
+                                          top: 8,
+                                          right: 8,
+                                          child: TranslationBadge.loading(),
+                                        );
+                                      }
+                                      if (info.status == PageTranslationStatus.error) {
+                                        return Positioned(
+                                          top: 8,
+                                          right: 8,
+                                          child: TranslationBadge.error(
+                                            onTap: () => _showTranslationError(
+                                              context,
+                                              index,
+                                              info.errorMessage,
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                      return const SizedBox.shrink();
+                                    },
                                   ),
-                                if (info.status == PageTranslationStatus.loading)
-                                  const Positioned(
-                                    top: 8,
-                                    right: 8,
-                                    child: TranslationBadge.loading(),
-                                  ),
-                                if (info.status == PageTranslationStatus.error)
-                                  Positioned(
-                                    top: 8,
-                                    right: 8,
-                                    child: TranslationBadge.error(
-                                      onTap: () => _showTranslationError(
-                                        context,
-                                        index,
-                                        info.errorMessage,
-                                      ),
-                                    ),
-                                  ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),

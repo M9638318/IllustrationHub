@@ -201,8 +201,11 @@ class _NativeWebViewScreenState extends State<_NativeWebViewScreen> {
     final cookies =
         await CookieManager.instance().getCookies(url: currentUrl);
     debugPrint('[WebView] CookieManager returned ${cookies.length} cookies');
-    for (final c in cookies) {
-      debugPrint('[WebView]   cookie: ${c.name}=${c.value.toString().substring(0, (c.value.toString().length > 20) ? 20 : c.value.toString().length)}... (httpOnly=${c.isHttpOnly})');
+    // Log cookie names only; values may be replayable session credentials.
+    if (cookies.isNotEmpty) {
+      debugPrint(
+        '[WebView]   cookie names: ${cookies.map((cookie) => cookie.name).join(', ')}',
+      );
     }
 
     // Build cookie string from CookieManager
@@ -217,7 +220,9 @@ class _NativeWebViewScreenState extends State<_NativeWebViewScreen> {
       final jsCookies = await controller.evaluateJavascript(
               source: 'document.cookie') as String? ??
           '';
-      debugPrint('[WebView] JS document.cookie: $jsCookies');
+      debugPrint(
+        '[WebView] JS cookie fallback returned ${jsCookies.isEmpty ? 0 : jsCookies.split(';').length} entries',
+      );
       if (jsCookies.contains('cf_clearance')) {
         // Merge JS cookies with CookieManager cookies
         if (cookieStr.isNotEmpty) {
@@ -250,7 +255,10 @@ class _NativeWebViewScreenState extends State<_NativeWebViewScreen> {
       }
     }
 
-    debugPrint('[WebView] Final cookie string (${cookieStr.length} chars): ${cookieStr.substring(0, cookieStr.length > 80 ? 80 : cookieStr.length)}...');
+    debugPrint(
+      '[WebView] Final cookie string prepared '
+      '(${cookieStr.isEmpty ? 0 : cookieStr.split(';').length} entries; values redacted)',
+    );
 
     if (cookieStr.isNotEmpty) {
       // Get user agent from JS

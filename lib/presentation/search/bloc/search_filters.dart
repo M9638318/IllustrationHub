@@ -52,7 +52,7 @@ class SearchFilters extends Equatable {
 
   bool get isEmpty => activeCount == 0;
 
-  bool matches(MangaSummary work) {
+  bool matches(MangaSummary work, {bool ignoreRequiredTags = false}) {
     if (workType == WorkTypeFilter.manga && work.workType != WorkType.manga) {
       return false;
     }
@@ -67,7 +67,8 @@ class SearchFilters extends Equatable {
     }
 
     final normalizedTags = TagNormalizer.normalizeAll(work.tags);
-    if (requiredTags.any((tag) => !normalizedTags.contains(tag))) {
+    if (!ignoreRequiredTags &&
+        requiredTags.any((tag) => !normalizedTags.contains(tag))) {
       return false;
     }
     if (excludedTags.any(normalizedTags.contains)) return false;

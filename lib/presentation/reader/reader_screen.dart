@@ -46,12 +46,81 @@ class ReaderScreen extends StatefulWidget {
   State<ReaderScreen> createState() => _ReaderScreenState();
 }
 
+/// Minimal state that is allowed to rebuild the expensive reader subtree.
+/// `initialPage` is intentionally omitted from equality: normal scroll progress
+/// should update the page counter without rebuilding the ListView/PageView. A
+/// chapter or layout change still creates a new selection carrying the latest
+/// initial page, while slider seeks are handled by the reader's BlocListener.
+class _ReaderContentSelection {
+  final ReaderStatus status;
+  final LayoutMode layoutMode;
+  final List<ChapterImage> images;
+  final int initialPage;
+  final ReadingDirection direction;
+  final String? errorMessage;
+  final String sourceId;
+  final String mangaId;
+  final String chapterId;
+
+  const _ReaderContentSelection({
+    required this.status,
+    required this.layoutMode,
+    required this.images,
+    required this.initialPage,
+    required this.direction,
+    required this.errorMessage,
+    required this.sourceId,
+    required this.mangaId,
+    required this.chapterId,
+  });
+
+  factory _ReaderContentSelection.fromState(ReaderState state) =>
+      _ReaderContentSelection(
+        status: state.status,
+        layoutMode: state.layoutMode,
+        images: state.images,
+        initialPage: state.currentPage,
+        direction: state.direction,
+        errorMessage: state.errorMessage,
+        sourceId: state.sourceId,
+        mangaId: state.mangaId,
+        chapterId: state.chapterId,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _ReaderContentSelection &&
+          status == other.status &&
+          layoutMode == other.layoutMode &&
+          identical(images, other.images) &&
+          direction == other.direction &&
+          errorMessage == other.errorMessage &&
+          sourceId == other.sourceId &&
+          mangaId == other.mangaId &&
+          chapterId == other.chapterId;
+
+  @override
+  int get hashCode => Object.hash(
+        status,
+        layoutMode,
+        identityHashCode(images),
+        direction,
+        errorMessage,
+        sourceId,
+        mangaId,
+        chapterId,
+      );
+}
+
 class _ReaderScreenState extends State<ReaderScreen> {
   late final ReaderBloc _bloc;
+  late final ScrollController _verticalScrollController;
 
   @override
   void initState() {
     super.initState();
+    _verticalScrollController = ScrollController();
     _bloc = ReaderBloc(
       repository: GetIt.instance<MangaRepository>(),
       readingHistoryStore: GetIt.instance<ReadingHistoryStore>(),
@@ -101,6 +170,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _releaseWakelock();
     _exitImmersiveMode();
     _bloc.close();
+    _verticalScrollController.dispose();
     super.dispose();
   }
 
@@ -125,26 +195,50 @@ class _ReaderScreenState extends State<ReaderScreen> {
       value: _bloc,
       child: Scaffold(
         backgroundColor: Colors.black,
-        body: BlocBuilder<ReaderBloc, ReaderState>(
-          builder: (context, state) {
-            return Stack(
-              children: [
-                // Main reader content
-                _buildReaderContent(state),
-                // Persistent page indicator (always visible)
-                if (state.status == ReaderStatus.loaded && state.showPageNumber)
-                  _buildPageIndicator(state),
-                // Controls overlay (animated)
-                _buildControlsOverlay(state),
-              ],
-            );
-          },
+        body: Stack(
+          children: [
+            // Only content-defining changes rebuild the reader. Page progress,
+            // control visibility, and translation status have their own small
+            // selectors below so a PageChanged event cannot rebuild the whole
+            // vertical image list.
+            BlocSelector<ReaderBloc, ReaderState, _ReaderContentSelection>(
+              selector: _ReaderContentSelection.fromState,
+              builder: (context, selection) =>
+                  _buildReaderContent(selection),
+            ),
+            BlocSelector<ReaderBloc, ReaderState,
+                ({ReaderStatus status, bool showPageNumber, bool showControls, int currentPage, int totalPages})>(
+              selector: (state) => (
+                status: state.status,
+                showPageNumber: state.showPageNumber,
+                showControls: state.showControls,
+                currentPage: state.currentPage,
+                totalPages: state.totalPages,
+              ),
+              builder: (context, indicator) {
+                if (indicator.status != ReaderStatus.loaded ||
+                    !indicator.showPageNumber) {
+                  return const SizedBox.shrink();
+                }
+                return _buildPageIndicator(
+                  currentPage: indicator.currentPage,
+                  totalPages: indicator.totalPages,
+                  showControls: indicator.showControls,
+                );
+              },
+            ),
+            BlocSelector<ReaderBloc, ReaderState, bool>(
+              selector: (state) => state.showControls,
+              builder: (context, showControls) =>
+                  _buildControlsOverlay(showControls),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildReaderContent(ReaderState state) {
+  Widget _buildReaderContent(_ReaderContentSelection state) {
     switch (state.status) {
       case ReaderStatus.initial:
       case ReaderStatus.loading:
@@ -215,7 +309,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 const Icon(Icons.image_not_supported, color: Colors.white54, size: 48),
                 const SizedBox(height: 16),
                 const Text(
-                  '未能解析图片\n请检查浏览器控制台日志',
+                  '当前章节没有可显示的图片。\n请检查来源登录状态或章节是否仍可正常访问。',
                   style: TextStyle(color: Colors.white70),
                   textAlign: TextAlign.center,
                 ),
@@ -237,46 +331,55 @@ class _ReaderScreenState extends State<ReaderScreen> {
         if (state.layoutMode == LayoutMode.vertical) {
           return VerticalReader(
             images: state.images,
-            initialPage: state.currentPage,
+            initialPage: state.initialPage,
+            scrollController: _verticalScrollController,
           );
         }
         return HorizontalReader(
           images: state.images,
-          initialPage: state.currentPage,
+          initialPage: state.initialPage,
           direction: state.direction,
         );
     }
   }
 
-  Widget _buildControlsOverlay(ReaderState state) {
+  Widget _buildControlsOverlay(bool showControls) {
     return AnimatedOpacity(
-      opacity: state.showControls ? 1.0 : 0.0,
+      opacity: showControls ? 1.0 : 0.0,
       duration: const Duration(milliseconds: 200),
       child: IgnorePointer(
-        ignoring: !state.showControls,
-        child: const ReaderControls(),
+        ignoring: !showControls,
+        child: ReaderControls(
+          verticalScrollController: _verticalScrollController,
+        ),
       ),
     );
   }
 
-  Widget _buildPageIndicator(ReaderState state) {
+  Widget _buildPageIndicator({
+    required int currentPage,
+    required int totalPages,
+    required bool showControls,
+  }) {
     return Positioned(
       bottom: MediaQuery.of(context).padding.bottom + 12,
       right: 16,
-      child: AnimatedOpacity(
-        opacity: state.showControls ? 0.0 : 1.0,
-        duration: const Duration(milliseconds: 200),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: Colors.black54,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Text(
-            '${state.currentPage + 1} / ${state.totalPages}',
-            style: const TextStyle(
-              color: Colors.white70,
-              fontSize: 12,
+      child: IgnorePointer(
+        child: AnimatedOpacity(
+          opacity: showControls ? 0.0 : 1.0,
+          duration: const Duration(milliseconds: 200),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: Colors.black54,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              '${currentPage + 1} / $totalPages',
+              style: const TextStyle(
+                color: Colors.white70,
+                fontSize: 12,
+              ),
             ),
           ),
         ),

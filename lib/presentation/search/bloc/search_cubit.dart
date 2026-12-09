@@ -1,12 +1,16 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:dio/dio.dart';
 import 'package:comic_reader/domain/entities/entities.dart';
 import 'package:comic_reader/domain/repositories/manga_repository.dart';
 import 'package:comic_reader/data/sources/source_registry.dart';
+import 'package:comic_reader/data/sources/manga_source.dart';
+import 'package:comic_reader/data/remote/cloudflare_interceptor.dart';
 import 'package:comic_reader/data/local/work_group_store.dart';
 import 'package:comic_reader/data/local/settings_store.dart';
 import 'package:comic_reader/data/local/tag_dictionary_store.dart';
 import 'package:comic_reader/core/utils/keyword_blacklist.dart';
+import 'package:comic_reader/core/utils/tag_normalizer.dart';
 import 'package:comic_reader/core/ai/ai_service.dart';
 import 'search_state.dart';
 import 'search_filters.dart';
@@ -20,6 +24,76 @@ class SearchCubit extends Cubit<SearchState> {
   final TagDictionaryStore? _tagDictionaryStore;
   final Set<String> _seenRawIds = {};
   final Map<String, Set<String>> _seenRawIdsBySource = {};
+
+  /// Detail-page tags stay canonical Chinese in the UI. Only sources with a
+  /// known native tag vocabulary (Pixiv / Danbooru) receive dictionary-mapped
+  /// request terms; Chinese-language sources keep the Chinese spelling.
+  bool _forceChineseTagQueries = false;
+  List<String> _activeDetailTagTerms = const [];
+
+  bool get _isDetailTagSearch => _forceChineseTagQueries;
+  bool get _isMultiDetailTagSearch =>
+      _isDetailTagSearch && _activeDetailTagTerms.length > 1;
+
+  String _unsupportedTagSearchMessage(String sourceId) {
+    final name = _registry.get(sourceId)?.name ?? sourceId;
+    return '$name 暂不支持按作品标签检索，因此未纳入本次标签 AND 搜索；该来源的普通标题/关键词搜索不等同于标签搜索。';
+  }
+
+  /// Uses each source's explicitly declared tag-search capability. A normal
+  /// title endpoint is never treated as a tag endpoint. Sources with native AND
+  /// syntax get one combined request; sources whose tag index is searched one
+  /// token at a time use ID intersection.
+  Future<List<MangaSummary>> _fetchSourcePage(
+      String sourceId, String keyword, int page) async {
+    if (!_isDetailTagSearch) {
+      final query = await _queryForSource(keyword, sourceId);
+      return _repository.searchManga(sourceId, query, page, {});
+    }
+
+    final source = _registry.get(sourceId);
+    final mode = source?.detailTagSearchMode ?? DetailTagSearchMode.unsupported;
+    if (mode == DetailTagSearchMode.unsupported) {
+      throw UnsupportedError(_unsupportedTagSearchMessage(sourceId));
+    }
+    final unsupportedTerms = _activeDetailTagTerms
+        .where((term) => !(source?.supportsDetailTagSearchTerm(term) ?? false))
+        .toList(growable: false);
+    if (unsupportedTerms.isNotEmpty) {
+      final name = source?.name ?? sourceId;
+      throw UnsupportedError(
+        '$name 不支持这些标签的题材检索：${unsupportedTerms.join('、')}。该来源仅支持其已配置的题材分类。',
+      );
+    }
+    final requestFilters = source?.detailTagSearchFilters ?? const <String, String>{};
+
+    if (mode == DetailTagSearchMode.nativeAnd) {
+      final query = await _queryForSource(keyword, sourceId);
+      return _repository.searchManga(sourceId, query, page, requestFilters);
+    }
+
+    List<MangaSummary>? intersection;
+    for (final term in _activeDetailTagTerms) {
+      final sourceNativeTerm = source?.detailTagQueryTerm(term);
+      final query = sourceNativeTerm ?? await _queryForSource(term, sourceId);
+      final results = await _repository.searchManga(
+        sourceId,
+        query,
+        page,
+        requestFilters,
+      );
+      if (intersection == null) {
+        intersection = results;
+      } else {
+        final ids = results.map((work) => work.id).toSet();
+        intersection = intersection
+            .where((work) => ids.contains(work.id))
+            .toList(growable: false);
+      }
+      if (intersection.isEmpty) break;
+    }
+    return intersection ?? const <MangaSummary>[];
+  }
 
   SearchCubit({
     required MangaRepository repository,
@@ -66,6 +140,16 @@ class SearchCubit extends Cubit<SearchState> {
 
   SourceRegistry get registry => _registry;
 
+  String _formatSearchError(Object error, {required String sourceId}) {
+    final sourceName = _registry.get(sourceId)?.name ?? sourceId;
+    final cause = error is DioException ? error.error : error;
+    if (cause is CloudflareException ||
+        error.toString().contains('CloudflareException')) {
+      return '$sourceName 的请求被 Cloudflare 验证拦截。请点击“去验证”，在站点网页中完成验证后重试。';
+    }
+    return error.toString();
+  }
+
   /// Whether AI-assisted search is available (service injected & configured).
   Future<bool> get aiAvailable async {
     final svc = _aiService;
@@ -92,6 +176,26 @@ class SearchCubit extends Cubit<SearchState> {
   }
 
   Future<String> _queryForSource(String keyword, String sourceId) async {
+    // Keep the selected labels in Chinese on-screen. Pixiv and Danbooru have
+    // dedicated local tag dictionaries and their APIs expect native tag keys;
+    // Chinese manga sources continue to receive Chinese terms unchanged.
+    if (_forceChineseTagQueries) {
+      final dictionary = _tagDictionaryStore;
+      if (sourceId == 'pixiv' || sourceId == 'danbooru') {
+        if (dictionary == null) return keyword.replaceAll(',', ' ');
+        try {
+          return await dictionary.translateQueryForSource(keyword, sourceId);
+        } catch (e) {
+          debugPrint('[search] $sourceId 标签词典映射失败，回退中文: $e');
+          return keyword.replaceAll(',', ' ');
+        }
+      }
+      return keyword
+          .split(RegExp(r'[,，、;；\n]+'))
+          .map((tag) => tag.trim())
+          .where((tag) => tag.isNotEmpty)
+          .join(' ');
+    }
     final dictionary = _tagDictionaryStore;
     if (dictionary == null) return keyword;
     try {
@@ -114,12 +218,76 @@ class SearchCubit extends Cubit<SearchState> {
       ]);
     }
     if (filters.isEmpty) return notBlacklisted;
-    return notBlacklisted.where(filters.matches).toList(growable: false);
+    // The AND condition for detail-page multi-tag searches is enforced by
+    // each source's declared native-AND query or independent-query ID
+    // intersection. Do not apply a second exact metadata filter: many search
+    // summaries omit tags even when the source's tag index matched them.
+    return notBlacklisted
+        .where((work) => filters.matches(
+              work,
+              ignoreRequiredTags: _isMultiDetailTagSearch,
+            ))
+        .toList(growable: false);
   }
 
   void setAiMode(bool enabled) {
     if (enabled == state.aiMode) return;
     emit(state.copyWith(aiMode: enabled, aiInterpretation: ''));
+  }
+
+  /// Starts a global tag search from the detail page.
+  ///
+  /// The Chinese canonical labels stay visible to the user. Each enabled
+  /// source is queried only when its adapter declares tag-search support; some
+  /// sources receive a native AND expression, while others use per-tag ID
+  /// intersection. Unsupported title-only sources are marked explicitly.
+  Future<void> searchByTags(Iterable<String> tags) async {
+    final rawTags = tags
+        .map((tag) => tag.trim())
+        .where((tag) => tag.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    if (rawTags.isEmpty) return;
+
+    // Resolve all source-native tags before converting them to canonical
+    // Chinese labels. Unknown tags keep their original spelling.
+    try {
+      await _tagDictionaryStore?.resolveTags(rawTags);
+    } catch (e) {
+      // The built-in/user alias dictionaries can still provide mappings when
+      // an optional downloaded SQLite dictionary is unavailable.
+      debugPrint('[search] 无法预热标签词典，使用已有映射: $e');
+    }
+    final selected = rawTags
+        .map(TagNormalizer.canonicalOrOriginal)
+        .where((tag) => tag.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    if (selected.isEmpty) return;
+
+    _forceChineseTagQueries = true;
+    _activeDetailTagTerms = selected;
+    final query = selected.join(', ');
+
+    // A single tapped tag is already enforced by the source-side keyword
+    // search. Do not apply an additional client-side tag filter here: many
+    // source search summaries (especially manga sources) omit tags entirely,
+    // which would hide valid API results and incorrectly show zero results.
+    // For multi-tag selection, _fetchSourcePage performs strict AND using
+    // either the source's native AND query or independent tag-query ID
+    // intersection. Do not require summary tag metadata a second time because
+    // some sources omit tags in search cards.
+    final tagFilters = selected.length > 1
+        ? SearchFilters(requiredTagsText: query)
+        : const SearchFilters();
+
+    emit(state.copyWith(
+      aggregateMode: true,
+      aiMode: false,
+      aiInterpretation: '',
+      filters: tagFilters,
+    ));
+    await searchAll(query);
   }
 
   /// Entry point used by the UI on submit. When AI mode is on, the raw
@@ -130,6 +298,13 @@ class SearchCubit extends Cubit<SearchState> {
   Future<void> submitQuery(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return;
+
+    // Re-submitting the unchanged detail-page tag query keeps the Chinese
+    // request mode. A changed/free-text query follows the existing
+    // source-specific translation policy.
+    if (!_forceChineseTagQueries || trimmed != state.keyword) {
+      _forceChineseTagQueries = false;
+    }
 
     if (!state.aiMode || _aiService == null) {
       emit(state.copyWith(aiInterpretation: ''));
@@ -210,8 +385,11 @@ class SearchCubit extends Cubit<SearchState> {
       hasMore: true,
     ));
     try {
-      final sourceQuery = await _queryForSource(keyword.trim(), state.sourceId);
-      final rawResults = await _repository.searchManga(state.sourceId, sourceQuery, firstPage, {});
+      final rawResults = await _fetchSourcePage(
+        state.sourceId,
+        keyword.trim(),
+        firstPage,
+      );
       _seenRawIds
         ..clear()
         ..addAll(rawResults.map((m) => m.id));
@@ -221,8 +399,14 @@ class SearchCubit extends Cubit<SearchState> {
         results: results,
         hasMore: rawResults.isNotEmpty,
       ));
+    } on UnsupportedError catch (e) {
+      emit(state.copyWith(
+        status: SearchStatus.unsupported,
+        hasMore: false,
+        errorMessage: e.message.toString(),
+      ));
     } catch (e) {
-      emit(state.copyWith(status: SearchStatus.error, errorMessage: e.toString()));
+      emit(state.copyWith(status: SearchStatus.error, errorMessage: _formatSearchError(e, sourceId: state.sourceId)));
     }
   }
 
@@ -231,8 +415,11 @@ class SearchCubit extends Cubit<SearchState> {
     emit(state.copyWith(status: SearchStatus.loadingMore));
     try {
       final nextPage = state.currentPage + 1;
-      final sourceQuery = await _queryForSource(state.keyword, state.sourceId);
-      final rawResults = await _repository.searchManga(state.sourceId, sourceQuery, nextPage, {});
+      final rawResults = await _fetchSourcePage(
+        state.sourceId,
+        state.keyword,
+        nextPage,
+      );
       final unseenRaw = rawResults.where((m) => _seenRawIds.add(m.id)).toList();
 
       if (rawResults.isNotEmpty && unseenRaw.isEmpty) {
@@ -268,8 +455,11 @@ class SearchCubit extends Cubit<SearchState> {
       hasMore: true,
     ));
     try {
-      final sourceQuery = await _queryForSource(state.keyword, state.sourceId);
-      final rawResults = await _repository.searchManga(state.sourceId, sourceQuery, firstPage, {});
+      final rawResults = await _fetchSourcePage(
+        state.sourceId,
+        state.keyword,
+        firstPage,
+      );
       _seenRawIds
         ..clear()
         ..addAll(rawResults.map((m) => m.id));
@@ -279,8 +469,14 @@ class SearchCubit extends Cubit<SearchState> {
         results: results,
         hasMore: rawResults.isNotEmpty,
       ));
+    } on UnsupportedError catch (e) {
+      emit(state.copyWith(
+        status: SearchStatus.unsupported,
+        hasMore: false,
+        errorMessage: e.message.toString(),
+      ));
     } catch (e) {
-      emit(state.copyWith(status: SearchStatus.error, errorMessage: e.toString()));
+      emit(state.copyWith(status: SearchStatus.error, errorMessage: _formatSearchError(e, sourceId: state.sourceId)));
     }
   }
 
@@ -335,8 +531,7 @@ class SearchCubit extends Cubit<SearchState> {
 
     await Future.wait(sources.map((s) async {
       try {
-        final sourceQuery = await _queryForSource(trimmed, s.id);
-        final rawResults = await _repository.searchManga(s.id, sourceQuery, s.firstPage, {});
+        final rawResults = await _fetchSourcePage(s.id, trimmed, s.firstPage);
         _seenRawIdsBySource[s.id] = rawResults.map((m) => m.id).toSet();
         final results = await _applyResultFilters(rawResults);
         _updateSlice(
@@ -348,12 +543,21 @@ class SearchCubit extends Cubit<SearchState> {
             clearError: true,
           ),
         );
+      } on UnsupportedError catch (e) {
+        _updateSlice(
+          s.id,
+          (prev) => prev.copyWith(
+            status: SearchStatus.unsupported,
+            errorMessage: e.message.toString(),
+            hasMore: false,
+          ),
+        );
       } catch (e) {
         _updateSlice(
           s.id,
           (prev) => prev.copyWith(
             status: SearchStatus.error,
-            errorMessage: e.toString(),
+            errorMessage: _formatSearchError(e, sourceId: s.id),
             hasMore: false,
           ),
         );
@@ -389,8 +593,11 @@ class SearchCubit extends Cubit<SearchState> {
 
     try {
       final nextPage = slice.currentPage + 1;
-      final sourceQuery = await _queryForSource(state.keyword, sourceId);
-      final rawResults = await _repository.searchManga(sourceId, sourceQuery, nextPage, {});
+      final rawResults = await _fetchSourcePage(
+        sourceId,
+        state.keyword,
+        nextPage,
+      );
       final seen = _seenRawIdsBySource.putIfAbsent(sourceId, () => <String>{});
       final unseenRaw = rawResults.where((m) => seen.add(m.id)).toList();
 
@@ -435,8 +642,11 @@ class SearchCubit extends Cubit<SearchState> {
     );
 
     try {
-      final sourceQuery = await _queryForSource(state.keyword, sourceId);
-      final rawResults = await _repository.searchManga(sourceId, sourceQuery, firstPage, {});
+      final rawResults = await _fetchSourcePage(
+        sourceId,
+        state.keyword,
+        firstPage,
+      );
       _seenRawIdsBySource[sourceId] = rawResults.map((m) => m.id).toSet();
       final results = await _applyResultFilters(rawResults);
       _updateSlice(
@@ -448,12 +658,21 @@ class SearchCubit extends Cubit<SearchState> {
           clearError: true,
         ),
       );
+    } on UnsupportedError catch (e) {
+      _updateSlice(
+        sourceId,
+        (prev) => prev.copyWith(
+          status: SearchStatus.unsupported,
+          errorMessage: e.message.toString(),
+          hasMore: false,
+        ),
+      );
     } catch (e) {
       _updateSlice(
         sourceId,
         (prev) => prev.copyWith(
           status: SearchStatus.error,
-          errorMessage: e.toString(),
+          errorMessage: _formatSearchError(e, sourceId: sourceId),
           hasMore: false,
         ),
       );
