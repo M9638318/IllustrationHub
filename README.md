@@ -247,6 +247,13 @@ lib/
 - **原生平台**：请求经常驻的无头 `flutter_inappwebview` 页内 `fetch()` 发出，复用真实浏览器 TLS 指纹。
 - **Web 平台**：CORS 代理对指定站点改用 curl-impersonate（真实 Chrome 指纹）转发。需先 `brew install lexiforest/tap/curl-impersonate`，`./tools/run_web.sh` 默认已对 `manga18.club` 启用（通过 `CURL_IMPERSONATE_HOSTS` 控制）。
 
+### Danbooru API 与 Cloudflare
+
+- 入口：**设置 → 插件管理 → Danbooru → API 设置**。
+- 按 Danbooru 官方 API 指南，建议填写自己账号个人资料 URL `/users/数字ID` 中的数字 ID；应用会将其放入 `IllustrationHub/1.4.1 (user #ID)` User-Agent。该 ID 是公开标识，不是密码或 API Key。
+- Android / Windows 等原生平台的 Danbooru API 请求通过应用内 WebView 发送，以便使用站点浏览器验证会话。若仍收到 Cloudflare 挑战，可在同一设置页打开 Danbooru 并完成验证。
+- 这不能保证所有 Cloudflare 策略都会放行；VPN、代理、出口 IP 风险评分或站点临时规则仍可能阻止请求。不要尝试自动绕过 Turnstile、人机验证或访问限制。
+
 ### Web 平台
 
 Web 端由于浏览器跨域限制，需要本地 CORS 代理：

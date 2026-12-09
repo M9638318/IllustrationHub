@@ -43,7 +43,7 @@ Date: 2026-12-05
 
 ## Completed in this increment
 
-- Pixiv source adapter, PKCE WebView login screen, secure token persistence, startup restore, and pre-request access-token refresh.
+- Pixiv source adapter, PKCE external-browser login with app callback, secure token persistence, startup restore, and pre-request access-token refresh.
 - Pixiv daily/weekly/monthly ranking, rookie/original ranking, tag search, detail metadata, and single/multi-page illustration image parsing.
 - Danbooru Pool search, Pool detail, ordered post expansion, and a serialized ~1 request/second request-start gate.
 - Dedicated illustration viewer with full-screen image display, swipe navigation, pinch/pan zoom, page progress/slider, and dimensions. The existing manga reader was not modified.

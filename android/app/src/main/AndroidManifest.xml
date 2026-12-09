@@ -24,9 +24,23 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <!-- AppLinks owns custom-scheme delivery; avoid Flutter deep-link handler conflicts. -->
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <!-- Pixiv browser OAuth callback: pixiv://account/login?code=... -->
+            <intent-filter android:label="IllustrationHub Pixiv OAuth" android:priority="1000">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="pixiv"
+                    android:host="account"
+                    android:path="/login" />
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
