@@ -49,6 +49,12 @@ void main() {
     test('keeps unknown tags instead of inventing a translation', () {
       expect(TagNormalizer.normalize('rare_source_tag'), 'rare_source_tag');
     });
+
+    test('uses a Chinese canonical label when available and preserves unknown spelling', () {
+      expect(TagNormalizer.canonicalOrOriginal('white hair'), '白发');
+      expect(TagNormalizer.canonicalOrOriginal('白发'), '白发');
+      expect(TagNormalizer.canonicalOrOriginal('unmapped source tag'), 'unmapped source tag');
+    });
   });
 
   group('SearchFilters', () {
@@ -58,6 +64,13 @@ void main() {
       );
       expect(filters.matches(_work()), isTrue);
       expect(filters.matches(_work(tags: ['white_hair'])), isFalse);
+    });
+
+    test('multi-tag selection uses strict AND semantics', () {
+      final filters = SearchFilters(requiredTagsText: '白髪, 猫耳, 制服');
+      expect(filters.matches(_work(tags: ['white_hair', '猫耳', '制服'])), isTrue);
+      expect(filters.matches(_work(tags: ['white_hair', '猫耳'])), isFalse);
+      expect(filters.matches(_work(tags: ['制服', '猫耳'])), isFalse);
     });
 
     test('excludes a result matching any excluded tag', () {

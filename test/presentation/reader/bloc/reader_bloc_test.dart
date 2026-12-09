@@ -144,6 +144,40 @@ void main() {
   );
 
   blocTest<ReaderBloc, ReaderState>(
+    'does not treat an empty parsed chapter batch as a successful reader load',
+    build: () {
+      when(
+        () => repository.getChapterStream('copy', 'manga', 'chapter', 1),
+      ).thenAnswer((_) => Stream.value(
+            const ChapterResult(
+              chapter: Chapter(
+                id: 'chapter',
+                mangaId: 'manga',
+                title: 'Chapter',
+                images: [],
+              ),
+            ),
+          ));
+      return buildBloc();
+    },
+    act: (bloc) => bloc.add(
+      const LoadChapter(sourceId: 'copy', mangaId: 'manga', chapterId: 'chapter'),
+    ),
+    skip: 1,
+    wait: const Duration(milliseconds: 20),
+    expect: () => [
+      isA<ReaderState>().having((s) => s.status, 'status', ReaderStatus.loading),
+      isA<ReaderState>()
+          .having((s) => s.status, 'status', ReaderStatus.error)
+          .having(
+            (s) => s.errorMessage,
+            'errorMessage',
+            contains('没有从来源网站解析到章节图片'),
+          ),
+    ],
+  );
+
+  blocTest<ReaderBloc, ReaderState>(
     'emits error when chapter stream completes before first batch',
     build: () {
       when(
@@ -160,7 +194,11 @@ void main() {
       isA<ReaderState>().having((s) => s.status, 'status', ReaderStatus.loading),
       isA<ReaderState>()
           .having((s) => s.status, 'status', ReaderStatus.error)
-          .having((s) => s.errorMessage, 'errorMessage', '未能加载章节内容'),
+          .having(
+            (s) => s.errorMessage,
+            'errorMessage',
+            contains('没有从来源网站解析到章节图片'),
+          ),
     ],
   );
 
