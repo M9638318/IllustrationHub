@@ -120,7 +120,7 @@ class TagDictionaryStore extends ChangeNotifier {
   bool get isInitialized => _initialized;
   Map<String, String> get aliases => Map.unmodifiable(_aliases);
   bool get isDatabaseSupported => !kIsWeb &&
-      (Platform.isAndroid || Platform.isIOS || Platform.isMacOS);
+      (Platform.isAndroid || Platform.isIOS || Platform.isMacOS || Platform.isWindows);
 
   bool hasDictionary(TagDictionaryKind kind) =>
       _databases.containsKey(kind) || _rowCounts.containsKey(kind);
@@ -628,7 +628,7 @@ class TagDictionaryStore extends ChangeNotifier {
 
   void _ensureDatabaseSupported() {
     if (!isDatabaseSupported) {
-      throw UnsupportedError('大容量 SQLite 标签词典目前支持 Android、iOS 和 macOS');
+      throw UnsupportedError('大容量 SQLite 标签词典目前支持 Android、iOS、macOS 和 Windows');
     }
   }
 
