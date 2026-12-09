@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:comic_reader/core/models/fetch_config.dart';
 import 'package:comic_reader/data/remote/webview_fetcher.dart';
+import 'package:comic_reader/data/remote/cloudflare_interceptor.dart';
 
 /// HTTP client wrapper around Dio for making network requests.
 class HttpClient {
@@ -169,6 +170,25 @@ class HttpClient {
       }),
     );
 
+    // WebView-mediated requests bypass Dio's interceptor chain. Detect
+    // Cloudflare challenge HTML here as well, including HTTP 200 interstitials,
+    // so the UI receives the same typed error instead of a JSON parse failure.
+    if (_isCloudflareChallenge(
+          result.body ?? '',
+          result.contentType ?? '',
+        ) ||
+        (result.statusCode == 403 && extra['needsCloudflare'] == true)) {
+      throw DioException(
+        requestOptions: requestOptions,
+        response: response,
+        type: DioExceptionType.unknown,
+        error: CloudflareException(
+          sourceId: sourceId,
+          url: resolvedUrl,
+        ),
+      );
+    }
+
     // Preserve Dio's error semantics so interceptors (e.g. Cloudflare
     // detection) and callers see non-2xx as failures.
     if (result.statusCode < 200 || result.statusCode >= 400) {
@@ -181,6 +201,23 @@ class HttpClient {
     }
 
     return response;
+  }
+
+  bool _isCloudflareChallenge(String body, String contentType) {
+    if (body.isEmpty) return false;
+    final lower = body.toLowerCase();
+    final isHtml = contentType.toLowerCase().contains('text/html') ||
+        lower.contains('<html');
+    if (!isHtml) return false;
+    return lower.contains('challenges.cloudflare.com') ||
+        lower.contains('cf-browser-verification') ||
+        lower.contains('cf_chl_opt') ||
+        lower.contains('cf-turnstile') ||
+        lower.contains('cf-ray') ||
+        RegExp(
+          r'<title[^>]*>\s*(just a moment|attention required|403 forbidden)',
+          caseSensitive: false,
+        ).hasMatch(body);
   }
 
   String _resolveUrl(FetchConfig config) {

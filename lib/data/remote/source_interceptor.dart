@@ -10,10 +10,8 @@ class SourceInterceptor extends Interceptor {
     final ua = options.headers['User-Agent'] ?? options.headers['user-agent'] ?? '';
     debugPrint('[HTTP] → ${options.method} ${options.uri} (source=$sourceId)');
     if (cookie.toString().isNotEmpty) {
-      final cookiePreview = cookie.toString().length > 60
-          ? '${cookie.toString().substring(0, 60)}...'
-          : cookie.toString();
-      debugPrint('[HTTP]   Cookie: $cookiePreview');
+      // Never print even a prefix: session cookies can be replayable secrets.
+      debugPrint('[HTTP]   Cookie: [REDACTED]');
     } else {
       debugPrint('[HTTP]   Cookie: (none)');
     }

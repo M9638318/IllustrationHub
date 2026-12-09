@@ -69,7 +69,11 @@ class AppRouter {
       // Non-shell routes (full-screen)
       GoRoute(
         path: AppRoutes.search,
-        builder: (context, state) => const SearchScreen(),
+        builder: (context, state) => SearchScreen(
+          initialTags: state.extra is List
+              ? (state.extra as List).whereType<String>().toList(growable: false)
+              : const [],
+        ),
       ),
       GoRoute(
         path: AppRoutes.history,

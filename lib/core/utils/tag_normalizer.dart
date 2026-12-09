@@ -125,6 +125,17 @@ class TagNormalizer {
         key;
   }
 
+  /// Returns the Chinese/canonical label when a mapping exists, otherwise
+  /// preserves the original source spelling instead of inventing an
+  /// underscore-normalized English/Japanese query.
+  static String canonicalOrOriginal(String raw) {
+    final value = raw.trim();
+    if (value.isEmpty) return '';
+    final key = normalizeKey(value);
+    final canonical = normalize(value);
+    return canonical == key ? value : canonical;
+  }
+
   static List<String> split(String input) => input
       .split(RegExp(r'[,，、;；\n]+'))
       .map(normalize)
