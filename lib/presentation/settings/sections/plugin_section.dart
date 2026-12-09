@@ -40,8 +40,7 @@ class PluginSection extends StatelessWidget {
               ? GetIt.instance<AuthStore>()
                   .getExtra(DanbooruSource.sourceId)
               : null;
-          final danbooruUserId =
-              danbooruExtra?['danbooruUserId']?.toString();
+          final danbooruUserId = danbooruExtra?['danbooruUserId']?.toString();
           final danbooruCookieSaved = plugin.id == DanbooruSource.sourceId &&
               (GetIt.instance<AuthStore>()
                       .getCookie(DanbooruSource.sourceId)
